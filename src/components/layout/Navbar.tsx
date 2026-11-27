@@ -15,6 +15,7 @@ import {
   User as UserIcon,
   Wifi,
   WifiOff,
+  MessageSquare,
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -30,6 +31,8 @@ interface NavbarProps {
   onToggleSidebar: () => void;
   isSidebarOpen: boolean;
   onOpenAnnouncementModal?: () => void;
+  onOpenMessenger?: () => void;
+  unreadMessagesCount?: number;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -45,6 +48,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleSidebar,
   isSidebarOpen,
   onOpenAnnouncementModal,
+  onOpenMessenger,
+  unreadMessagesCount = 0,
 }) => {
   const [showUserDropdown, setShowUserDropdown] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -84,17 +89,18 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <header className="sticky top-0 z-40 bg-white/98 dark:bg-slate-900/98 backdrop-blur-md border-b border-[#EFE4D6] dark:border-slate-800 shadow-[0_1px_12px_rgba(15,23,42,0.06)] transition-colors shrink-0">
       <div className="max-w-[1920px] mx-auto px-3 sm:px-6 lg:px-6">
-        <div className="flex items-center justify-between h-20 sm:h-24 gap-4">
+        <div className="flex items-center justify-between h-14 sm:h-20 md:h-24 gap-2 sm:gap-4">
 
-          {/* Left: Hamburger + Logo + Title */}
-          <div className="flex items-center gap-3 sm:gap-4">
-            {/* Mobile hamburger */}
+          {/* Left: Mobile Menu Toggle + Logo + Title */}
+          <div className="flex items-center gap-2 sm:gap-4">
+            {/* Mobile Hamburger Drawer Button */}
             <button
               onClick={onToggleSidebar}
-              className="p-2 rounded-xl text-slate-500 dark:text-slate-300 hover:bg-[#FFF4EA] hover:text-[#E96B1A] dark:hover:bg-slate-800 transition-all duration-150 lg:hidden"
-              aria-label={isSidebarOpen ? 'Close menu' : 'Open menu'}
+              className="p-2 -ml-1 text-slate-600 dark:text-slate-300 hover:text-[#E96B1A] hover:bg-[#FFF4EA] dark:hover:bg-slate-800 rounded-xl transition-colors lg:hidden active:scale-95"
+              title={isSidebarOpen ? "Close menu" : "Open menu"}
+              aria-label="Toggle navigation drawer"
             >
-              {isSidebarOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+              {isSidebarOpen ? <X className="w-5 h-5 text-[#E96B1A]" /> : <Menu className="w-5 h-5" />}
             </button>
 
             {/* Brand Logo */}
@@ -103,10 +109,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               <img
                 src="/hdi-logo.png"
                 alt="HDI Hive"
-                className="h-10 sm:h-12 md:h-14 w-auto object-contain transition-all duration-200 dark:hidden"
+                className="h-8 sm:h-12 md:h-14 w-auto object-contain transition-all duration-200 dark:hidden"
               />
               {/* Dark Mode Logo: Original Red Beehive Icon + Solid White Text */}
-              <div className="hidden dark:inline-flex relative h-10 sm:h-12 md:h-14 items-center overflow-hidden">
+              <div className="hidden dark:inline-flex relative h-8 sm:h-12 md:h-14 items-center overflow-hidden">
                 <img
                   src="/hdi-logo.png"
                   alt="HDI Beehive Emblem"
@@ -152,6 +158,21 @@ export const Navbar: React.FC<NavbarProps> = ({
               {darkMode ? <Sun className="w-4.5 h-4.5 text-amber-400" /> : <Moon className="w-[18px] h-[18px]" />}
             </button>
 
+            {/* Messenger & Direct Concerns Button */}
+            <button
+              onClick={onOpenMessenger}
+              className="relative p-2 text-slate-500 dark:text-slate-400 hover:bg-[#FFF4EA] hover:text-[#E96B1A] dark:hover:bg-slate-800 rounded-xl transition-all duration-150"
+              title="HDI Hive Messenger & Concerns Desk"
+              aria-label={`Messenger & Concerns${unreadMessagesCount > 0 ? ` (${unreadMessagesCount} unread)` : ''}`}
+            >
+              <MessageSquare className="w-[18px] h-[18px]" />
+              {unreadMessagesCount > 0 && (
+                <span className="absolute top-1 right-1 min-w-[16px] h-4 bg-[#F28C28] text-white text-[9px] font-bold rounded-full flex items-center justify-center px-1 shadow-sm shadow-orange-500/30">
+                  {unreadMessagesCount > 9 ? '9+' : unreadMessagesCount}
+                </span>
+              )}
+            </button>
+
             {/* Notification Bell */}
             <div className="relative" ref={notifRef}>
               <button
@@ -172,7 +193,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* Notification Panel */}
               {showNotifications && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white dark:bg-slate-800 shadow-2xl border border-slate-200/80 dark:border-slate-700 z-50 overflow-hidden animate-slide-up">
+                <div className="fixed sm:absolute inset-x-2 sm:inset-x-auto sm:right-0 top-16 sm:top-auto sm:mt-2 w-auto sm:w-96 rounded-2xl bg-white dark:bg-slate-800 shadow-2xl border border-slate-200/80 dark:border-slate-700 z-50 overflow-hidden animate-slide-up">
                   {/* Panel Header */}
                   <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-slate-700 bg-[#FFFAF6] dark:bg-slate-800/80">
                     <div className="flex items-center gap-2">
@@ -243,6 +264,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                             setShowNotifications(false);
                             if (n.category === 'account' || n.status === 'pending_approval' || n.title.includes('Registration')) {
                               if (onSelectTab) onSelectTab('pending_approvals');
+                            } else if (n.templateId || n.title.includes('Template') || n.message.includes('template')) {
+                              if (onSelectTab) onSelectTab('template_builder');
                             } else if (n.evaluationId && onSelectEvaluation) {
                               onSelectEvaluation(n.evaluationId);
                             }
@@ -297,16 +320,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                 aria-label="User account menu"
               >
                 <img
-                  src={currentUser.avatarUrl || 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80'}
-                  alt={currentUser.name}
+                  src={currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80'}
+                  alt={currentUser?.name || 'User'}
                   className="w-7 h-7 rounded-full object-cover ring-2 ring-[#F28C28]/25 shrink-0"
                 />
                 <div className="text-left hidden sm:block">
-                  <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight max-w-[120px] truncate">
-                    {currentUser.name}
+                  <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight max-w-[140px] truncate">
+                    {currentUser?.name || 'User'}
                   </p>
-                  <p className="text-[10px] text-[#F28C28] dark:text-brand-400 font-semibold leading-tight">
-                    {roleLabel[currentUser.role] ?? currentUser.role}
+                  <p 
+                    className="text-[10px] text-[#F28C28] dark:text-brand-400 font-semibold leading-tight max-w-[140px] truncate"
+                    title={currentUser?.position || (currentUser?.role ? (roleLabel[currentUser.role] ?? currentUser.role) : 'Member')}
+                  >
+                    {currentUser?.position || (currentUser?.role ? (roleLabel[currentUser.role] ?? currentUser.role) : 'Member')}
                   </p>
                 </div>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
@@ -314,23 +340,26 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* User Dropdown Panel */}
               {showUserDropdown && (
-                <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white dark:bg-slate-800 shadow-2xl border border-slate-200/80 dark:border-slate-700 z-50 overflow-hidden animate-slide-up">
+                <div className="fixed sm:absolute inset-x-2 sm:inset-x-auto sm:right-0 top-16 sm:top-auto sm:mt-2 w-auto sm:w-64 rounded-2xl bg-white dark:bg-slate-800 shadow-2xl border border-slate-200/80 dark:border-slate-700 z-50 overflow-hidden animate-slide-up">
                   {/* Warm User Identity Header */}
                   <div className="p-4 bg-gradient-to-br from-[#FFFAF6] to-[#FFF4EA] dark:from-slate-800 dark:to-slate-800 border-b border-[#EFE4D6] dark:border-slate-700 flex items-center gap-3">
                     <img
-                      src={currentUser.avatarUrl || 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80'}
-                      alt={currentUser.name}
+                      src={currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80'}
+                      alt={currentUser?.name || 'User'}
                       className="w-11 h-11 rounded-full object-cover ring-2 ring-[#F28C28]/25 shrink-0"
                     />
                     <div className="min-w-0 flex-1">
                       <p className="font-bold text-sm text-slate-900 dark:text-white truncate leading-snug">
-                        {currentUser.name}
+                        {currentUser?.name || 'User'}
                       </p>
-                      <p className="text-[11px] text-[#F28C28] dark:text-brand-400 font-semibold mt-0.5">
-                        {roleLabel[currentUser.role] ?? currentUser.role}
+                      <p 
+                        className="text-[11px] text-[#F28C28] dark:text-brand-400 font-semibold mt-0.5 truncate"
+                        title={currentUser?.position || (currentUser?.role ? (roleLabel[currentUser.role] ?? currentUser.role) : 'Member')}
+                      >
+                        {currentUser?.position || (currentUser?.role ? (roleLabel[currentUser.role] ?? currentUser.role) : 'Member')}
                       </p>
                       <p className="text-[10px] font-mono text-slate-400 dark:text-slate-400 mt-0.5">
-                        {currentUser.employeeNumber || 'EMP-001'}
+                        {currentUser?.employeeNumber || 'EMP-001'}
                       </p>
                     </div>
                   </div>

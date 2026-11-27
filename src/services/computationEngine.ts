@@ -20,12 +20,12 @@ export function computeKPIWeightedScore(weightPercent: number, rating: number): 
 
 /**
  * Computes total eligibility score from all KPI ratings in Part 1A.
+ * Uses the sequential adjusted rating from the last authorized evaluator.
  */
 export function computeEligibilityScore(kpiRatings: KPIRating[]): number {
   if (!kpiRatings || kpiRatings.length === 0) return 0;
   const sum = kpiRatings.reduce((acc, kpi) => {
-    // Priority: President Rating > Supervisor Rating > Self Rating
-    const ratingToUse = kpi.presidentRating || kpi.supervisorRating || kpi.selfRating || 0;
+    const ratingToUse = getLatestAdjustedRating(kpi);
     const score = computeKPIWeightedScore(kpi.weightPercent, ratingToUse);
     return acc + score;
   }, 0);
@@ -61,7 +61,7 @@ export function computeCoreValuesAverage(coreValueRatings: CoreValueRating[]): n
  * Computes Suitability Factor / Core Values Weighted Score:
  * (Core Values Weight / 100) * Core Values Average Rating
  */
-export function computeCoreValuesWeightedScore(coreValuesAvg: number, coreValuesWeightPercent: number = 15): number {
+export function computeCoreValuesWeightedScore(coreValuesAvg: number, coreValuesWeightPercent: number): number {
   if (!coreValuesAvg) return 0;
   const score = (coreValuesWeightPercent / 100) * coreValuesAvg;
   return Number(score.toFixed(2));
@@ -103,5 +103,58 @@ export function validateWeightsTotal(kpiRatings: KPIRating[], targetTotal: numbe
   return {
     isValid: Math.abs(total - targetTotal) < 0.01,
     currentTotal: Number(total.toFixed(2))
+  };
+}
+
+/**
+/**
+ * Sequential Rating Adjustment:
+ * Returns the final effective rating for a KPI.
+ * Evaluator Hierarchy Priority:
+ *   POD / President Adjustment > Supervisor / IS Adjustment > Employee Initial Self-Rating
+ * This guarantees sequential adjustment without averaging and maintains full backward compatibility.
+ */
+export function getLatestAdjustedRating(kpi: KPIRating): number {
+  if (kpi.presidentRating && kpi.presidentRating > 0) {
+    return kpi.presidentRating;
+  }
+  if (kpi.podRating && kpi.podRating > 0) {
+    return kpi.podRating;
+  }
+  if (kpi.supervisorRating && kpi.supervisorRating > 0) {
+    return kpi.supervisorRating;
+  }
+  if (kpi.selfRating && kpi.selfRating > 0) {
+    return kpi.selfRating;
+  }
+  if (kpi.ratingHistory && kpi.ratingHistory.length > 0) {
+    return kpi.ratingHistory[kpi.ratingHistory.length - 1].newRating;
+  }
+  return 0;
+}
+
+/**
+ * Change 4 — Appends a new RatingAdjustment entry to a KPI's history.
+ * Returns a new KPIRating object with the updated history.
+ */
+export function appendRatingAdjustment(
+  kpi: KPIRating,
+  adjustedBy: string,
+  role: 'employee' | 'supervisor' | 'dept_head' | 'president' | 'pod',
+  newRating: number,
+  remark?: string
+): KPIRating {
+  const previousRating = getLatestAdjustedRating(kpi);
+  const entry = {
+    role,
+    adjustedBy,
+    previousRating,
+    newRating,
+    timestamp: new Date().toISOString(),
+    remark,
+  };
+  return {
+    ...kpi,
+    ratingHistory: [...(kpi.ratingHistory || []), entry],
   };
 }

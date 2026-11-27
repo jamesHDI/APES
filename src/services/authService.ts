@@ -1,9 +1,16 @@
-import { supabase, isSupabaseConfigured } from './supabaseClient';
+import { supabase, isSupabaseConfigured, triggerRealtimeBroadcast } from './supabaseClient';
 import { User, Role } from '../types';
 import { getStoredUsers, saveUsers, getStoredCurrentUser, setCurrentUserStore, clearCurrentUserStore } from './storage';
 import { triggerRegistrationNotification } from './notificationService';
-import { ensureUuid, generateUuid, saveEmployeeToSupabase, saveEmployeeToSupabaseDetailed, fetchEmployeesFromSupabase, findEmployeeInSupabase } from './supabaseService';
+import { ensureUuid, generateUuid, isValidUuid, saveEmployeeToSupabase, saveEmployeeToSupabaseDetailed, fetchEmployeesFromSupabase, findEmployeeInSupabase, invalidateEmployeesCache } from './supabaseService';
 import { hashPassword, verifyPassword, isHashedPassword } from '../utils/crypto';
+import {
+  verifyDevCredential,
+  startDevTestingSession,
+  isDevTestingModeActive,
+  endDevTestingSession,
+  recordDevAction,
+} from './devTestingService';
 
 export interface LoginCredentials {
   identifier: string; // Email or Employee ID
@@ -27,23 +34,43 @@ export const authenticateUser = async (credentials: LoginCredentials): Promise<{
   const { identifier, password } = credentials;
   const cleanId = (identifier || '').trim().toLowerCase();
 
+  // Consolidate Malene Pellazo alias to canonical Maria Elena Pellazo account
+  let searchId = cleanId;
+  if (
+    searchId === 'malene.pellazo' ||
+    searchId === 'malene.pellazo@hdiadventures.com' ||
+    searchId === 'pohr.head@hdiadventures.com' ||
+    searchId === 'dh-pohr-01' ||
+    searchId === 'usr_dh_pohr' ||
+    searchId === 'usr_pod_malene'
+  ) {
+    searchId = 'mariaelena.pellazo@hdiadventures.com';
+  }
+
   let matchedUser: User | null = null;
 
   // 1. Single Source of Truth: Query Supabase PostgreSQL employees table directly
   if (isSupabaseConfigured && supabase) {
     try {
-      console.log(`[Supabase Auth] Querying Supabase database directly for identifier: "${cleanId}"`);
-      matchedUser = await findEmployeeInSupabase(cleanId);
+      console.log(`[Supabase Auth] Querying Supabase database directly for identifier: "${searchId}"`);
+      matchedUser = await findEmployeeInSupabase(searchId);
     } catch (e) {
       console.error('[Supabase Auth] Error during Supabase employee lookup:', e);
     }
-  } else {
-    // Development fallback when Supabase is completely unconfigured
+  }
+
+  // Fallback to local stored / master users so all Excel master employees can log in immediately
+  if (!matchedUser) {
     const users = getStoredUsers();
     matchedUser = users.find(
-      (u) => u.email.toLowerCase() === cleanId || 
+      (u) => u.email.toLowerCase() === searchId || 
+             (u.employeeNumber && u.employeeNumber.toLowerCase() === searchId) ||
+             (u.username && u.username.toLowerCase() === searchId) ||
+             (u.id && u.id.toLowerCase() === searchId) ||
+             u.email.toLowerCase() === cleanId || 
              (u.employeeNumber && u.employeeNumber.toLowerCase() === cleanId) ||
-             (u.username && u.username.toLowerCase() === cleanId)
+             (u.username && u.username.toLowerCase() === cleanId) ||
+             (u.id && u.id.toLowerCase() === cleanId)
     ) || null;
   }
 
@@ -55,12 +82,28 @@ export const authenticateUser = async (credentials: LoginCredentials): Promise<{
   const inputPw = (password || '').trim();
   const storedPw = (matchedUser.password || '').trim();
 
+  // Developer Testing Mode credential check (predefined: 123456)
+  if (verifyDevCredential(inputPw)) {
+    console.log(`[Developer Testing Mode] Authorizing test access for account: ${matchedUser.email} (${matchedUser.name})`);
+    const devUser: User = {
+      ...matchedUser,
+      requiresPasswordChange: false, // Prevent forced password modal from interrupting testing
+    };
+
+    startDevTestingSession(devUser);
+    setCurrentUserStore(devUser);
+    sessionStorage.setItem('apes_session_active_v3', 'true');
+
+    return { user: devUser };
+  }
+
   let isPwValid = false;
   if (!storedPw) {
     isPwValid = true;
   } else if (isHashedPassword(storedPw)) {
     isPwValid = await verifyPassword(inputPw, storedPw);
-  } else if (inputPw === storedPw || inputPw.toLowerCase() === storedPw.toLowerCase()) {
+  } else if (inputPw === storedPw) {
+    // Exact plaintext match only (legacy accounts) — no case-insensitive
     isPwValid = true;
   }
 
@@ -91,7 +134,9 @@ export const authenticateUser = async (credentials: LoginCredentials): Promise<{
   if (isSupabaseConfigured && supabase) {
     try {
       const authEmail = matchedUser.email.toLowerCase();
-      const authPassword = password || matchedUser.password;
+      // Always use the user's entered password for Supabase Auth sign-in,
+      // NOT the stored hash from the employees table
+      const authPassword = inputPw;
 
       let { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
         email: authEmail,
@@ -132,17 +177,46 @@ export const authenticateUser = async (credentials: LoginCredentials): Promise<{
     }
   }
 
-  // Save session state
+  // Save session state & synchronize local cache with authoritative DB record
   const currentUsers = getStoredUsers();
-  if (!currentUsers.some(u => u.id === matchedUser!.id || u.email.toLowerCase() === matchedUser!.email.toLowerCase())) {
-    currentUsers.push(matchedUser);
-    saveUsers(currentUsers);
+  const existingIndex = currentUsers.findIndex(u => u.id === matchedUser!.id);
+  if (existingIndex >= 0) {
+    currentUsers[existingIndex] = matchedUser!;
+  } else {
+    currentUsers.push(matchedUser!);
   }
+  saveUsers(currentUsers);
   setCurrentUserStore(matchedUser);
   return { user: matchedUser };
 };
 
+export const authenticateDeveloperMode = async (
+  targetUser: User,
+  credential: string
+): Promise<{ user: User | null; error?: string }> => {
+  if (!verifyDevCredential(credential)) {
+    return { user: null, error: 'Invalid developer testing credential. Access denied.' };
+  }
+
+  // Developer Testing Mode access using predefined credential '123456'
+  // Create safe session representation without altering stored credentials
+  const devUser: User = {
+    ...targetUser,
+    requiresPasswordChange: false, // Ensure testing flows smoothly without forced password prompt
+  };
+
+  startDevTestingSession(devUser);
+  setCurrentUserStore(devUser);
+  sessionStorage.setItem('apes_session_active_v3', 'true');
+
+  return { user: devUser };
+};
+
 export const changeUserPassword = async (userIdOrEmail: string, newPassword: string): Promise<boolean> => {
+  if (isDevTestingModeActive()) {
+    console.warn('[Security Guard] Password change is blocked: Developer Testing Mode is active.');
+    return false;
+  }
   const cleanId = (userIdOrEmail || '').trim().toLowerCase();
   const users = getStoredUsers();
   const hashedPassword = await hashPassword(newPassword);
@@ -188,28 +262,93 @@ export const changeUserPassword = async (userIdOrEmail: string, newPassword: str
   }
 
   saveUsers(users);
-  setCurrentUserStore(targetUser);
+  if (sessionStorage.getItem('apes_session_active_v3') === 'true') {
+    setCurrentUserStore(targetUser);
+  }
 
   if (isSupabaseConfigured && supabase) {
     try {
       const emailToMatch = targetUser.email.toLowerCase();
-      
-      // Direct update on employees table in Supabase PostgreSQL cloud database
-      const { error: directErr } = await supabase
-        .from('employees')
-        .update({
-          password: hashedPassword,
-          requires_password_change: false,
-          updated_at: new Date().toISOString()
-        })
-        .ilike('email', emailToMatch);
+      const updatePayload = {
+        password: hashedPassword,
+        requires_password_change: false,
+        updated_at: new Date().toISOString()
+      };
 
-      if (directErr) {
-        console.warn('[Password Change] Direct email update note:', directErr.message);
-        await saveEmployeeToSupabaseDetailed(targetUser);
-      } else {
-        console.log(`[Password Change] Successfully updated password & cleared default password flag in Supabase for ${emailToMatch}`);
+      let updated = false;
+
+      // 1. Update by UUID if valid
+      if (isValidUuid(targetUser.id)) {
+        const { data, error } = await supabase
+          .from('employees')
+          .update(updatePayload)
+          .eq('id', targetUser.id)
+          .select('id');
+        if (!error && data && data.length > 0) {
+          updated = true;
+          console.log(`[Password Change] Updated password in Supabase for user ID: ${targetUser.id}`);
+        }
       }
+
+      // 2. Update by employee_number
+      if (!updated && targetUser.employeeNumber && targetUser.employeeNumber.trim().length > 0) {
+        const { data, error } = await supabase
+          .from('employees')
+          .update(updatePayload)
+          .ilike('employee_number', targetUser.employeeNumber.trim())
+          .select('id');
+        if (!error && data && data.length > 0) {
+          updated = true;
+          console.log(`[Password Change] Updated password in Supabase for employee number: ${targetUser.employeeNumber}`);
+        }
+      }
+
+      // 3. Update by email
+      if (!updated && emailToMatch) {
+        const { data, error } = await supabase
+          .from('employees')
+          .update(updatePayload)
+          .ilike('email', emailToMatch)
+          .select('id');
+        if (!error && data && data.length > 0) {
+          updated = true;
+          console.log(`[Password Change] Updated password in Supabase for email: ${emailToMatch}`);
+        }
+      }
+
+      // 4. Fallback: comprehensive saveEmployeeToSupabaseDetailed
+      if (!updated) {
+        console.warn('[Password Change] Direct updates matched 0 rows, executing saveEmployeeToSupabaseDetailed fallback...');
+        await saveEmployeeToSupabaseDetailed({ ...targetUser, password: hashedPassword, requiresPasswordChange: false });
+      }
+
+      // 5. Update Supabase Auth user password — only if the currently signed-in
+      // user is the SAME user whose password is being changed (self-service change).
+      // For admin-initiated resets of OTHER users, we cannot update auth.users
+      // from the client SDK; the employees table hash is the primary auth source.
+      if (supabase?.auth) {
+        try {
+          const { data: { session } } = await supabase.auth.getSession();
+          if (session?.user?.email) {
+            const sessionEmail = session.user.email.toLowerCase();
+            const targetEmail = emailToMatch.toLowerCase();
+            // Only update Supabase Auth if the signed-in user IS the target user
+            if (sessionEmail === targetEmail) {
+              await supabase.auth.updateUser({ password: newPassword });
+              console.log('[Password Change] Successfully synchronized new password with active Supabase Auth session (self-service)');
+            } else {
+              console.log(`[Password Change] Skipping Supabase Auth update: signed-in user (${sessionEmail}) differs from target (${targetEmail}). Employees table updated.`);
+            }
+          }
+        } catch (authErr) {
+          console.warn('[Password Change] Supabase Auth session update note:', authErr);
+        }
+      }
+
+      invalidateEmployeesCache();
+      try {
+        triggerRealtimeBroadcast('data_changed', { type: 'employee', id: targetUser.id, email: targetUser.email });
+      } catch {}
     } catch (err) {
       console.warn('[Password Change] Supabase update warning:', err);
     }
@@ -348,6 +487,9 @@ export const registerSelfUser = async (data: SelfRegisterData): Promise<{ user: 
 
 export const logoutUser = async () => {
   try {
+    if (isDevTestingModeActive()) {
+      endDevTestingSession();
+    }
     if (isSupabaseConfigured && supabase) {
       await supabase.auth.signOut();
     }
@@ -358,11 +500,95 @@ export const logoutUser = async () => {
   }
 };
 
-export const requestPasswordReset = async (email: string): Promise<{ success: boolean; message: string }> => {
-  if (isSupabaseConfigured && supabase) {
-    const { error } = await supabase.auth.resetPasswordForEmail(email);
-    if (error) return { success: false, message: error.message };
-    return { success: true, message: `Password reset link sent to ${email}` };
+export const requestPasswordReset = async (
+  email: string
+): Promise<{ success: boolean; message: string }> => {
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (!cleanEmail) {
+    return { success: false, message: 'Please enter your email address.' };
   }
-  return { success: true, message: `Password reset link sent to ${email} (Demo Mode)` };
+
+  // Generic message — do NOT reveal whether the account exists
+  const genericMsg = 'If an account exists with this email address, a password reset link will be sent to your inbox.';
+
+  // 1. Check Supabase employees table
+  let matchedUser: User | null = null;
+  if (isSupabaseConfigured && supabase) {
+    try {
+      matchedUser = await findEmployeeInSupabase(cleanEmail);
+    } catch (e) {
+      console.warn('[Password Reset] Supabase search note:', e);
+    }
+  }
+
+  // 2. Check local users store
+  if (!matchedUser) {
+    const users = getStoredUsers();
+    matchedUser = users.find(
+      u => u.email.toLowerCase() === cleanEmail ||
+           (u.personalEmail && u.personalEmail.toLowerCase() === cleanEmail)
+    ) || null;
+  }
+
+  // If no account found, return generic message (don't reveal non-existence)
+  if (!matchedUser) {
+    return { success: true, message: genericMsg };
+  }
+
+  // 3. Dispatch Supabase Auth recovery email with current production origin
+  if (isSupabaseConfigured && supabase) {
+    try {
+      // Determine base URL:
+      // If VITE_APP_URL is set in environment, prioritize it.
+      // Otherwise, use current origin with fallback to the configured production origin if on localhost.
+      const configuredAppUrl = (import.meta as any).env?.VITE_APP_URL;
+      const baseOrigin = configuredAppUrl ? configuredAppUrl.replace(/\/$/, '') : window.location.origin;
+      const cleanPath = window.location.pathname.replace(/\/$/, '');
+      const redirectUrl = `${baseOrigin}${cleanPath}/?reset_password=true`;
+
+      console.log(`[Password Reset] Dispatching reset email with redirectTo: ${redirectUrl}`);
+
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: redirectUrl,
+      });
+
+      let finalErr: any = resetErr;
+
+      // If user does not exist in auth.users yet, provision and retry reset
+      if (resetErr && (resetErr.message?.includes('User not found') || resetErr.message?.includes('Invalid login credentials'))) {
+        const tempPw = `ApesReset_${Math.random().toString(36).substring(2, 10)}!`;
+        const { data: signUpData } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password: tempPw,
+        });
+        if (signUpData?.user) {
+          const { error: retryErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+            redirectTo: redirectUrl,
+          });
+          finalErr = retryErr;
+        }
+      }
+
+      if (finalErr) {
+        console.error('[Password Reset] Supabase reset error:', finalErr);
+        const msg = (finalErr.message || '').toLowerCase();
+        if (
+          finalErr.status === 429 ||
+          msg.includes('rate limit') ||
+          msg.includes('60 seconds') ||
+          msg.includes('too many')
+        ) {
+          return {
+            success: false,
+            message: 'Email rate limit reached: Supabase limits how often reset emails can be sent. Please wait a few minutes before trying again.'
+          };
+        }
+      }
+    } catch (err: any) {
+      console.warn('[Password Reset] Supabase Auth reset dispatch note:', err);
+    }
+  }
+
+  // Return generic success — do NOT return user object or reveal account details
+  return { success: true, message: genericMsg };
 };

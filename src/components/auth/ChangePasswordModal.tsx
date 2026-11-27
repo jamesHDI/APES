@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import { Key, Eye, EyeOff, ShieldCheck, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { changeUserPassword } from '../../services/authService';
+import { supabase, isSupabaseConfigured } from '../../services/supabaseClient';
+import { verifyPassword } from '../../utils/crypto';
 import { User } from '../../types';
 
 interface ChangePasswordModalProps {
   isOpen: boolean;
   user: User;
   isForced?: boolean; // true = first-login forced change
+  isRecovery?: boolean; // true = reset/forgot password recovery
   onPasswordChanged: (updatedUser: User) => void;
   onClose?: () => void;
 }
@@ -15,6 +18,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   isOpen,
   user,
   isForced = false,
+  isRecovery = false,
   onPasswordChanged,
   onClose,
 }) => {
@@ -32,10 +36,13 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
     e.preventDefault();
     setError(null);
 
-    // Validate current password if not a forced change from the default
-    if (!isForced && user.password && currentPassword !== user.password) {
-      setError('Current password is incorrect.');
-      return;
+    // Validate current password if not a forced change from default and not recovery
+    if (!isForced && !isRecovery && user.password) {
+      const isCurrentValid = await verifyPassword(currentPassword, user.password);
+      if (!isCurrentValid) {
+        setError('Current password is incorrect.');
+        return;
+      }
     }
     if (newPassword.length < 6) {
       setError('New password must be at least 6 characters.');
@@ -45,13 +52,23 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
       setError('New password and confirmation do not match.');
       return;
     }
-    if (isForced && newPassword.toUpperCase() === 'ADMIN') {
-      setError('You must choose a different password than the default.');
+    if (isForced && (newPassword.toUpperCase() === 'ADMIN' || newPassword.toLowerCase() === 'password123' || newPassword.toLowerCase() === 'password')) {
+      setError('You must choose a different password than the default password.');
       return;
     }
 
     const ok = await changeUserPassword(user.id, newPassword);
     if (ok) {
+      // If this is a recovery session, also update Supabase Auth credentials directly
+      // since we have a valid authenticated recovery session for this specific user
+      if (isRecovery && isSupabaseConfigured && supabase?.auth) {
+        try {
+          await supabase.auth.updateUser({ password: newPassword });
+          console.log('[Recovery] Successfully updated Supabase Auth password via recovery session');
+        } catch (authErr) {
+          console.warn('[Recovery] Supabase Auth update note:', authErr);
+        }
+      }
       setSuccess(true);
       const updatedUser: User = { ...user, password: newPassword, requiresPasswordChange: false };
       setTimeout(() => {
@@ -70,20 +87,22 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
       <div className="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
         {/* Header */}
-        <div className={`px-6 py-5 ${isForced ? 'bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800' : 'bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-700'}`}>
+        <div className={`px-6 py-5 ${isForced ? 'bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800' : isRecovery ? 'bg-brand-50 dark:bg-brand-950/40 border-b border-brand-200 dark:border-brand-800' : 'bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-700'}`}>
           <div className="flex items-center gap-3">
             <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isForced ? 'bg-amber-100 dark:bg-amber-900/50' : 'bg-brand-100 dark:bg-brand-950'}`}>
               <ShieldCheck className={`w-5 h-5 ${isForced ? 'text-amber-600 dark:text-amber-400' : 'text-brand-600 dark:text-brand-400'}`} />
             </div>
             <div>
               <h3 className="font-bold text-slate-900 dark:text-white">
-                {isForced ? 'Change Default Password' : 'Change Password'}
+                {isRecovery ? 'Reset Password' : isForced ? 'Change Default Password' : 'Change Password'}
               </h3>
-              {isForced && (
-                <p className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
-                  For security, you must change the default admin password before continuing.
-                </p>
-              )}
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {isRecovery
+                  ? `Set a new password for ${user.name} (${user.email})`
+                  : isForced
+                  ? 'For security, you must set a new personal password on your first login before continuing.'
+                  : 'Update your account password.'}
+              </p>
             </div>
           </div>
         </div>
@@ -104,8 +123,8 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
             </div>
           )}
 
-          {/* Current password — skip for forced first-login */}
-          {!isForced && (
+          {/* Current password — skip for forced first-login or recovery */}
+          {!isForced && !isRecovery && (
             <div>
               <label className="form-label">Current Password</label>
               <div className="relative">

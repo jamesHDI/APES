@@ -1,17 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { Evaluation, User, Role, DigitalSignature, EvidenceFile, PersonnelAction, ActionType } from '../../types';
+import { Evaluation, User, Role, DigitalSignature, EvidenceFile, PersonnelAction, ActionType, EvaluationTemplate, KPIRating, RatingStandard, RatingAdjustment } from '../../types';
 import { 
   computeKPIWeightedScore, 
   computeEligibilityScore,
   computeCoreValuesAverage, 
   computeCoreValuesWeightedScore, 
   computeFinalPerformanceRating, 
-  getRatingClassification 
+  getRatingClassification,
+  getLatestAdjustedRating,
+  appendRatingAdjustment,
 } from '../../services/computationEngine';
 import { validateEvaluationForSubmission } from '../../services/validationService';
 import { triggerWorkflowNotification } from '../../services/notificationService';
 import { uploadFileToSupabaseStorage } from '../../services/supabaseService';
-import { archiveEvaluationTransaction, ArchiveTransactionResult } from '../../services/storage';
+import { archiveEvaluationTransaction, ArchiveTransactionResult, getStoredDeployments } from '../../services/storage';
+import { MASTER_SALES_EVALUATION_TEMPLATE } from '../../constants/masterSalesTemplate';
 import { WorkflowProgressBar } from '../workflow/WorkflowProgressBar';
 import { EvaluationProgressCard } from '../workflow/EvaluationProgressCard';
 import { EvaluationTimeline } from '../workflow/EvaluationTimeline';
@@ -34,26 +37,44 @@ import {
   Sparkles,
   History,
   AlertTriangle,
-  RotateCcw
+  RotateCcw,
+  Lock,
+  AlertCircle,
+  ArrowLeft,
+  MessageSquare,
+  Mail,
+  X
 } from 'lucide-react';
+import { checkEvaluationAccess } from '../../utils/deploymentRules';
+import { triggerCampaignAccessRequestNotification } from '../../services/notificationService';
 
 interface EvaluationFormProps {
   evaluation: Evaluation;
   currentUser: User;
   allUsers: User[];
+  templates: EvaluationTemplate[];
   onSave: (updatedEvaluation: Evaluation) => void;
   onViewPrintable: () => void;
+  onBack?: () => void;
+  onOpenMessenger?: (partnerId?: string) => void;
 }
 
 export const EvaluationForm: React.FC<EvaluationFormProps> = ({
   evaluation: initialEvaluation,
   currentUser,
   allUsers,
+  templates,
   onSave,
   onViewPrintable,
+  onBack,
+  onOpenMessenger,
 }) => {
   const [evalData, setEvalData] = useState<Evaluation>(initialEvaluation);
   const [showSigModal, setShowSigModal] = useState(false);
+  const [showAccessModal, setShowAccessModal] = useState(false);
+  const [accessRequestNote, setAccessRequestNote] = useState('');
+  const [isSendingAccessRequest, setIsSendingAccessRequest] = useState(false);
+  const [accessRequestSent, setAccessRequestSent] = useState(false);
   const [sigRole, setSigRole] = useState<'employee' | 'supervisor' | 'dept_head' | 'president' | 'pod' | 'hr'>('employee');
   const [showEvidenceModal, setShowEvidenceModal] = useState(false);
   const [showAuditModal, setShowAuditModal] = useState(false);
@@ -66,35 +87,168 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
   const [isArchiving, setIsArchiving] = useState(false);
   const [archiveFailure, setArchiveFailure] = useState<ArchiveTransactionResult | null>(null);
 
-  useEffect(() => {
-    setEvalData(initialEvaluation);
-  }, [initialEvaluation.id]);
-
   const currentRole = currentUser.role;
   const isReadOnly = isEvaluationCompleted(evalData);
   const isSelfEval = Boolean(
-    (evalData.employeeId && (currentUser.id === evalData.employeeId || currentUser.employeeNumber === evalData.employeeId)) ||
-    (evalData.employeeEmail && currentUser.email && evalData.employeeEmail.toLowerCase().trim() === currentUser.email.toLowerCase().trim()) ||
-    (evalData.employeeName && currentUser.name && evalData.employeeName.toLowerCase().trim() === currentUser.name.toLowerCase().trim())
+    currentUser.role !== 'system_admin' && (
+      (evalData.employeeId && (currentUser.id === evalData.employeeId || currentUser.employeeNumber === evalData.employeeId)) ||
+      (evalData.employeeEmail && currentUser.email && evalData.employeeEmail.toLowerCase().trim() === currentUser.email.toLowerCase().trim()) ||
+      (evalData.employeeName && currentUser.name && evalData.employeeName.toLowerCase().trim() === currentUser.name.toLowerCase().trim())
+    )
   );
 
-  // Strict Role-Based Section Locking Permissions
-  const canEditEmployeeSection = !isReadOnly && isSelfEval && (evalData.status === 'draft' || evalData.status === 'reopened');
+  const currentTemplate = (templates || []).find(t => t.id === evalData.templateId) || 
+    (templates || []).find(t => evalData.templateTitle && (t.title?.toLowerCase().trim() === evalData.templateTitle.toLowerCase().trim())) ||
+    (templates || []).find(t => t.departmentName && evalData.departmentName && t.departmentName.toLowerCase().trim() === evalData.departmentName.toLowerCase().trim()) || 
+    (templates || []).find(t => t.departmentId && evalData.departmentId && t.departmentId === evalData.departmentId) ||
+    (templates || []).find(t => evalData.departmentName && t.title?.toLowerCase().includes(evalData.departmentName.toLowerCase().trim())) ||
+    templates?.[0] ||
+    MASTER_SALES_EVALUATION_TEMPLATE;
 
-  const canEditDeptHeadSection = !isReadOnly && !isSelfEval && (
+  // Generate fallback KPI ratings from the resolved template if missing
+  const defaultStandards: { rating: 1 | 2 | 3 | 4; label: string; description: string }[] = [
+    { rating: 4, label: '4 - Exceeds', description: 'Exceeds target performance' },
+    { rating: 3, label: '3 - Meets', description: 'Meets expected target' },
+    { rating: 2, label: '2 - Barely Meets', description: 'Barely meets minimum target' },
+    { rating: 1, label: '1 - Did Not Meet', description: 'Did not meet target performance' }
+  ];
+
+  const templateKpiRatings: KPIRating[] = (currentTemplate.kraCategories || []).flatMap((kra) =>
+    (kra.kpis || []).map((kpi) => ({
+      kpiId: kpi.id,
+      kraId: kra.id,
+      kraName: kra.name,
+      name: kpi.name,
+      weightPercent: Number(kpi.weightPercent || 0),
+      selfRating: 0,
+      supervisorRating: 0,
+      presidentRating: 0,
+      podRating: 0,
+      weightedScore: 0,
+      comments: '',
+      standards: Array.isArray(kpi.standards) && kpi.standards.length > 0 ? kpi.standards : defaultStandards,
+      evidenceRequired: Boolean(kpi.evidenceRequired),
+      ratingHistory: []
+    }))
+  );
+
+  const templateCoreValueRatings = (currentTemplate.coreValues && currentTemplate.coreValues.length > 0)
+    ? currentTemplate.coreValues.map((cv) => ({
+        coreValueId: cv.id,
+        name: cv.name,
+        description: cv.description || '',
+        podRating: 0,
+        peerRating: 0,
+        isRating: 0,
+        avgRating: 0,
+        weightedScore: 0,
+        comments: ''
+      }))
+    : [
+        { coreValueId: 'cv_integrity', name: 'Integrity & Ethics', description: 'Upholds highest standards of honesty, fairness, and business ethics.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
+        { coreValueId: 'cv_excellence', name: 'Excellence & Performance', description: 'Consistently delivers top-tier results and strives for continuous improvement.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
+        { coreValueId: 'cv_teamwork', name: 'Teamwork & Collaboration', description: 'Fosters positive collaboration across departments and supports team goals.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
+        { coreValueId: 'cv_accountability', name: 'Accountability & Ownership', description: 'Takes full ownership of duties, commitments, and professional conduct.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' }
+      ];
+
+  // Self-heal: populate or sync kpiRatings/coreValueRatings from template.
+  // CRITICAL: Never overwrite existing user ratings. If a KPI already has selfRating/supervisorRating data,
+  // those are preserved, while newly added KPI items, standards, and weights from the template are synced.
+  useEffect(() => {
+    let needsUpdate = false;
+    let healed = { ...initialEvaluation };
+
+    const isDraft = !healed.status || healed.status === 'draft' || (healed.status as string) === 'not_started';
+
+    if (isDraft && templateKpiRatings.length > 0) {
+      const existingKpis = Array.isArray(healed.kpiRatings) ? healed.kpiRatings : [];
+      if (existingKpis.length === 0) {
+        healed.kpiRatings = templateKpiRatings;
+        needsUpdate = true;
+      } else {
+        const syncedKpis: KPIRating[] = templateKpiRatings.map((tKpi) => {
+          const existing = existingKpis.find(e => e.kpiId === tKpi.kpiId || (e.name === tKpi.name && e.kraName === tKpi.kraName));
+          if (existing) {
+            return {
+              ...tKpi,
+              selfRating: existing.selfRating || 0,
+              supervisorRating: existing.supervisorRating || 0,
+              presidentRating: existing.presidentRating || 0,
+              podRating: existing.podRating || 0,
+              weightedScore: existing.weightedScore || 0,
+              comments: existing.comments || '',
+              ratingHistory: existing.ratingHistory || [],
+              standards: tKpi.standards,
+              weightPercent: tKpi.weightPercent,
+            };
+          }
+          return tKpi;
+        });
+
+        const hasChanged = existingKpis.length !== syncedKpis.length ||
+          syncedKpis.some((sk, idx) => {
+            const ek = existingKpis[idx];
+            if (!ek) return true;
+            return ek.kpiId !== sk.kpiId || ek.name !== sk.name || ek.weightPercent !== sk.weightPercent ||
+              JSON.stringify(ek.standards) !== JSON.stringify(sk.standards);
+          });
+
+        if (hasChanged) {
+          healed.kpiRatings = syncedKpis;
+          needsUpdate = true;
+        }
+      }
+    } else if (!Array.isArray(healed.kpiRatings) || healed.kpiRatings.length === 0) {
+      healed.kpiRatings = templateKpiRatings;
+      needsUpdate = true;
+    }
+
+    const hasExistingCvStructure = Array.isArray(healed.coreValueRatings) && healed.coreValueRatings.length > 0;
+    if (!hasExistingCvStructure) {
+      healed.coreValueRatings = templateCoreValueRatings;
+      needsUpdate = true;
+    }
+
+    // Always sync local evalData with the latest initialEvaluation from storage
+    // (e.g. after dept head opens an evaluation submitted by employee)
+    setEvalData(healed);
+
+    // Only persist to storage if we had to add missing structure
+    if (needsUpdate) {
+      onSave(healed);
+    }
+  }, [initialEvaluation.id, currentTemplate.id]);
+
+  const matchingDeployment = evalData.deploymentId 
+    ? getStoredDeployments().find(d => d.id === evalData.deploymentId)
+    : getStoredDeployments().find(d => (d.period && evalData.appraisalPeriod && d.period.toLowerCase().trim() === evalData.appraisalPeriod.toLowerCase().trim()) || (d.title && evalData.title && d.title.toLowerCase().trim() === evalData.title.toLowerCase().trim()));
+
+  const evaluationTitle = evalData.title || matchingDeployment?.title || evalData.appraisalPeriod || currentTemplate.title;
+  const evaluationTemplateName = evalData.templateTitle || matchingDeployment?.templateTitle || currentTemplate.title;
+
+  const accessResult = checkEvaluationAccess(evalData, currentUser);
+  const isCampaignBlocked = accessResult.isBlocked;
+
+  const eligibilityWeight = Number(currentTemplate.formulaConfig?.eligibilityWeight || 85);
+  const coreValuesWeight = Number(currentTemplate.formulaConfig?.coreValuesWeight || 15);
+
+  // Strict Role-Based Section Locking Permissions
+  const canEditEmployeeSection = !isReadOnly && !isCampaignBlocked && isSelfEval && (evalData.status === 'draft' || evalData.status === 'reopened');
+
+  const canEditDeptHeadSection = !isReadOnly && !isCampaignBlocked && !isSelfEval && (
     evalData.status === 'pending_dept_head' ||
     evalData.status === 'employee_submitted' ||
     evalData.status === 'pending_supervisor'
   ) && (
     currentRole === 'dept_head' ||
     currentRole === 'supervisor' ||
-    Boolean(currentUser.isDepartmentHead) ||
+    (Boolean(currentUser.isDepartmentHead) && currentRole !== 'pod') ||
     currentUser.id === currentUser.departmentHeadId ||
-    currentUser.departmentName === evalData.departmentName ||
+    (currentUser.departmentName === evalData.departmentName && currentRole !== 'pod') ||
     currentRole === 'system_admin'
   );
 
-  const canEditPresidentSection = !isReadOnly && !isSelfEval && (
+  const canEditPresidentSection = !isReadOnly && !isCampaignBlocked && !isSelfEval && (
     evalData.status === 'pending_president' ||
     evalData.status === 'department_head_submitted'
   ) && (
@@ -102,8 +256,11 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
     currentRole === 'system_admin'
   );
 
-  const canEditPODSection = !isReadOnly && (
-    evalData.status === 'pending_pod'
+  const canEditPODSection = !isReadOnly && !isCampaignBlocked && (
+    evalData.status === 'pending_pod' ||
+    evalData.status === 'supervisor_completed' ||
+    evalData.status === 'president_completed' ||
+    evalData.status === 'department_head_submitted'
   ) && (
     currentRole === 'pod' ||
     currentRole === 'hr_admin' ||
@@ -167,38 +324,58 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
     showToast('Evaluation successfully returned for revision!');
   };
 
-  const handleRatingChange = (kpiId: string, roleType: 'self' | 'supervisor' | 'president', ratingValue: number) => {
-    const updatedKpis = evalData.kpiRatings.map((kpi) => {
+  const handleRatingChange = (kpiId: string, roleType: 'self' | 'supervisor' | 'president' | 'pod', ratingValue: number) => {
+    const kpisToUpdate = (evalData.kpiRatings && evalData.kpiRatings.length > 0)
+      ? evalData.kpiRatings
+      : templateKpiRatings;
+
+    const updatedKpis: KPIRating[] = kpisToUpdate.map((kpi: KPIRating): KPIRating => {
       if (kpi.kpiId === kpiId) {
-        const selfRating = roleType === 'self' ? ratingValue : kpi.selfRating;
-        const supervisorRating = roleType === 'supervisor' ? ratingValue : kpi.supervisorRating;
-        const presidentRating = roleType === 'president' ? ratingValue : kpi.presidentRating;
-        
-        const ratingToUse = presidentRating || supervisorRating || selfRating || 0;
+        const selfRating = roleType === 'self' ? ratingValue : (kpi.selfRating || 0);
+        const supervisorRating = roleType === 'supervisor' ? ratingValue : (kpi.supervisorRating || 0);
+        const presidentRating = (roleType === 'president' || roleType === 'pod') ? ratingValue : (kpi.presidentRating || 0);
+        const podRating = (roleType === 'pod' || roleType === 'president') ? ratingValue : (kpi.podRating ?? kpi.presidentRating ?? 0);
+
+        const tempKpi: KPIRating = { ...kpi, selfRating, supervisorRating, presidentRating, podRating };
+        const ratingToUse = getLatestAdjustedRating(tempKpi);
         const weightedScore = computeKPIWeightedScore(kpi.weightPercent, ratingToUse);
-        return {
-          ...kpi,
-          selfRating,
-          supervisorRating,
-          presidentRating,
-          weightedScore,
-        };
+
+        let updatedKpi: KPIRating = { ...tempKpi, weightedScore };
+        if ((roleType === 'supervisor' || roleType === 'president' || roleType === 'pod') && ratingValue !== 0) {
+          const adjustedByName = currentUser?.name || currentUser?.role || 'Unknown';
+          const adjustRole = (roleType === 'president' || roleType === 'pod') ? 'pod' : roleType;
+          updatedKpi = appendRatingAdjustment(updatedKpi, adjustedByName, adjustRole as any, ratingValue);
+        }
+        return updatedKpi;
       }
       return kpi;
     });
 
-    recalculateAndSetState(updatedKpis, evalData.coreValueRatings);
+    const cvsToUse = (evalData.coreValueRatings && evalData.coreValueRatings.length > 0)
+      ? evalData.coreValueRatings
+      : templateCoreValueRatings;
+
+    recalculateAndSetState(updatedKpis, cvsToUse);
   };
 
   const handleKPICommentChange = (kpiId: string, comment: string) => {
-    const updatedKpis = evalData.kpiRatings.map((kpi) => 
+    const kpisToUpdate = (evalData.kpiRatings && evalData.kpiRatings.length > 0)
+      ? evalData.kpiRatings
+      : templateKpiRatings;
+
+    const updatedKpis = kpisToUpdate.map((kpi) => 
       kpi.kpiId === kpiId ? { ...kpi, comments: comment } : kpi
     );
-    setEvalData({ ...evalData, kpiRatings: updatedKpis });
+    // Only update local state — onSave will be called on draft save or submission
+    setEvalData(prev => ({ ...prev, kpiRatings: updatedKpis }));
   };
 
   const handleCoreValueRatingChange = (cvId: string, field: 'podRating' | 'peerRating' | 'isRating', value: number) => {
-    const updatedCVs = evalData.coreValueRatings.map((cv) => {
+    const cvsToUpdate = (evalData.coreValueRatings && evalData.coreValueRatings.length > 0)
+      ? evalData.coreValueRatings
+      : templateCoreValueRatings;
+
+    const updatedCVs = cvsToUpdate.map((cv) => {
       if (cv.coreValueId === cvId) {
         const pod = field === 'podRating' ? value : cv.podRating;
         const peer = field === 'peerRating' ? value : cv.peerRating;
@@ -211,7 +388,9 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
         if (is > 0) { sum += is; count++; }
         
         const avgRating = count > 0 ? Number((sum / count).toFixed(2)) : 0;
-        const weightedScore = computeCoreValuesWeightedScore(avgRating, 15);
+        const cvCount = cvsToUpdate.length || 4;
+        const rawWeight = (cv as any).weightPercent ?? (coreValuesWeight / cvCount);
+        const weightedScore = computeCoreValuesWeightedScore(avgRating, rawWeight);
         return {
           ...cv,
           podRating: pod,
@@ -224,18 +403,36 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
       return cv;
     });
 
-    recalculateAndSetState(evalData.kpiRatings, updatedCVs);
+    const kpisToUse = (evalData.kpiRatings && evalData.kpiRatings.length > 0)
+      ? evalData.kpiRatings
+      : templateKpiRatings;
+
+    recalculateAndSetState(kpisToUse, updatedCVs);
+  };
+
+  const handleCoreValueCommentChange = (cvId: string, comment: string) => {
+    const cvsToUpdate = (evalData.coreValueRatings && evalData.coreValueRatings.length > 0)
+      ? evalData.coreValueRatings
+      : templateCoreValueRatings;
+
+    const updatedCVs = cvsToUpdate.map((cv) => 
+      cv.coreValueId === cvId ? { ...cv, comments: comment } : cv
+    );
+    // Only update local state — onSave will be called on draft save or submission
+    setEvalData(prev => ({ ...prev, coreValueRatings: updatedCVs }));
   };
 
   const recalculateAndSetState = (kpiRatings = evalData.kpiRatings, coreValueRatings = evalData.coreValueRatings) => {
     const eligibilityScore = computeEligibilityScore(kpiRatings);
     const coreValuesAvg = computeCoreValuesAverage(coreValueRatings);
-    const coreValuesWeightedScore = computeCoreValuesWeightedScore(coreValuesAvg, 15);
+    const coreValuesWeightedScore = computeCoreValuesWeightedScore(coreValuesAvg, coreValuesWeight);
     const finalRating = computeFinalPerformanceRating(eligibilityScore, coreValuesWeightedScore);
     const classification = getRatingClassification(finalRating);
 
-    setEvalData({
-      ...evalData,
+    // Only update local state here. onSave is called explicitly by submission handlers
+    // and handleSaveDraft to avoid race conditions from rapid rating changes.
+    setEvalData(prev => ({
+      ...prev,
       kpiRatings,
       coreValueRatings,
       eligibilityScore,
@@ -245,7 +442,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
       finalRating,
       ratingClassification: classification.label,
       updatedAt: new Date().toISOString()
-    });
+    }));
   };
 
   const addAuditEntry = (actionPerformed: string, previousStatus: string, newStatus: string, assignedTo: string, remarks?: string) => {
@@ -288,12 +485,34 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
 
   // Workflow Submission Handlers with Pre-Validation Check
   const handleSubmitEmployee = () => {
-    const validation = validateEvaluationForSubmission(evalData, currentUser, allUsers);
+    const kpisToSubmit = (evalData.kpiRatings && evalData.kpiRatings.length > 0) ? evalData.kpiRatings : templateKpiRatings;
+    const cvsToSubmit = (evalData.coreValueRatings && evalData.coreValueRatings.length > 0) ? evalData.coreValueRatings : templateCoreValueRatings;
+    
+    const eligibilityScore = computeEligibilityScore(kpisToSubmit);
+    const coreValuesAvg = computeCoreValuesAverage(cvsToSubmit);
+    const coreValuesWeightedScore = computeCoreValuesWeightedScore(coreValuesAvg, coreValuesWeight);
+    const finalRating = computeFinalPerformanceRating(eligibilityScore, coreValuesWeightedScore);
+    const classification = getRatingClassification(finalRating);
+
+    const readyEval: Evaluation = {
+      ...evalData,
+      kpiRatings: kpisToSubmit,
+      coreValueRatings: cvsToSubmit,
+      eligibilityScore,
+      coreValuesScore: coreValuesAvg,
+      totalEligibilityWeightedRating: eligibilityScore,
+      totalCoreValuesWeightedRating: coreValuesWeightedScore,
+      finalRating,
+      ratingClassification: classification.label
+    };
+
+    const validation = validateEvaluationForSubmission(readyEval, currentUser, allUsers);
     if (!validation.isValid) {
       setValidationErrors(validation.errors);
       return;
     }
     setValidationErrors([]);
+    setEvalData(readyEval);
     setConfirmAction('employee');
   };
 
@@ -322,6 +541,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
         updatedAt: new Date().toISOString()
       };
 
+      setEvalData(updated);
       onSave(updated);
 
       triggerWorkflowNotification(
@@ -362,6 +582,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
         updatedAt: new Date().toISOString()
       };
 
+      setEvalData(updated);
       onSave(updated);
 
       if (deptHeadUser) {
@@ -390,18 +611,31 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
   };
 
   const doFinalizeSupervisor = () => {
-    const podUser = allUsers.find(u => u.role === 'pod' || u.id === 'usr_dh_pohr') || { id: 'usr_dh_pohr', name: 'Malene Pellazo' };
-    const assignedTo = `${podUser.name} (Department Head - People Operations / POD)`;
+    const podUser = allUsers.find(u => u.role === 'pod' || u.id === 'usr_e1527') || { id: 'usr_e1527', name: 'Maria Elena Pellazo' };
+    const assignedTo = `${podUser.name} (People Operations / POD)`;
 
     const updatedAudit = addAuditEntry('Department Head Review Completed', evalData.status, 'pending_pod', assignedTo, 'Review completed and submitted to POD.');
 
+    const finalizedKpis: KPIRating[] = evalData.kpiRatings.map(k => {
+      const supRating = k.supervisorRating > 0 ? k.supervisorRating : (k.selfRating || 0);
+      const effective = getLatestAdjustedRating({ ...k, supervisorRating: supRating });
+      const weightedScore = computeKPIWeightedScore(k.weightPercent, effective);
+      return {
+        ...k,
+        supervisorRating: supRating,
+        weightedScore
+      };
+    });
+
     const updated: Evaluation = {
       ...evalData,
+      kpiRatings: finalizedKpis,
       status: 'pending_pod' as const,
       auditTrail: updatedAudit,
       updatedAt: new Date().toISOString()
     };
 
+    setEvalData(updated);
     onSave(updated);
 
     triggerWorkflowNotification(
@@ -428,7 +662,8 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
 
   const doFinalizePresident = () => {
     const isPodEmployee = evalData.employeeEmail?.includes('pod') || 
-                          evalData.employeeName?.includes('Malene') || 
+                          evalData.employeeName?.includes('Pellazo') || 
+                          evalData.departmentName?.includes('Peoples Ops') || 
                           evalData.departmentName?.includes('People Operations') || 
                           (allUsers.find(u => u.id === evalData.employeeId)?.role === 'pod');
 
@@ -459,6 +694,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
         updatedAt: new Date().toISOString()
       };
 
+      setEvalData(updated);
       onSave(updated);
 
       triggerWorkflowNotification(
@@ -474,8 +710,8 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
       return;
     }
 
-    const podUser = allUsers.find(u => u.role === 'pod' || u.id === 'usr_dh_pohr') || { id: 'usr_dh_pohr', name: 'Malene Pellazo' };
-    const assignedTo = `${podUser.name} (Department Head - People Operations / POD)`;
+    const podUser = allUsers.find(u => u.role === 'pod' || u.id === 'usr_e1527') || { id: 'usr_e1527', name: 'Maria Elena Pellazo' };
+    const assignedTo = `${podUser.name} (People Operations / POD)`;
 
     const updatedAudit = addAuditEntry('President Executive Review Completed', evalData.status, 'pending_pod', assignedTo);
 
@@ -486,6 +722,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
       updatedAt: new Date().toISOString()
     };
 
+    setEvalData(updated);
     onSave(updated);
 
     triggerWorkflowNotification(
@@ -520,6 +757,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
       updatedAt: new Date().toISOString()
     };
 
+    setEvalData(updated);
     onSave(updated);
 
     // Notify employee that evaluation has been finalized
@@ -576,13 +814,203 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const krasMap = new Map<string, typeof evalData.kpiRatings>();
-  evalData.kpiRatings.forEach((kpi) => {
-    if (!krasMap.has(kpi.kraName)) {
-      krasMap.set(kpi.kraName, []);
+  const effectiveKpiRatings: KPIRating[] = (evalData.kpiRatings && evalData.kpiRatings.length > 0)
+    ? evalData.kpiRatings
+    : templateKpiRatings;
+
+  const effectiveCoreValueRatings = (evalData.coreValueRatings && evalData.coreValueRatings.length > 0)
+    ? evalData.coreValueRatings
+    : templateCoreValueRatings;
+
+  const krasMap = new Map<string, KPIRating[]>();
+  effectiveKpiRatings.forEach((kpi) => {
+    const kraName = kpi.kraName || '1. KEY RESULT AREA';
+    if (!krasMap.has(kraName)) {
+      krasMap.set(kraName, []);
     }
-    krasMap.get(kpi.kraName)!.push(kpi);
+    krasMap.get(kraName)!.push(kpi);
   });
+
+  if (isCampaignBlocked) {
+    return (
+      <div className="max-w-3xl mx-auto py-12 px-4 animate-in fade-in">
+        <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-xl border border-amber-200 dark:border-amber-800/60 p-8 text-center space-y-6">
+          <div className="w-20 h-20 mx-auto rounded-3xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shadow-inner">
+            <Lock className="w-10 h-10" />
+          </div>
+          
+          <div className="space-y-2">
+            <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+              {accessResult.reason === 'overdue' ? 'Deadline Expired / Overdue' : 'Campaign Closed by POD'}
+            </span>
+            <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+              Evaluation Access Restricted
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
+              {accessResult.message}
+            </p>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 text-left text-xs text-amber-800 dark:text-amber-300 space-y-1.5 max-w-lg mx-auto">
+            <div className="flex items-center gap-2 font-bold">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>Intended Recipient Access Policy:</span>
+            </div>
+            <p className="pl-6">
+              When an Evaluation Deployment Campaign is closed or the deadline has passed, intended recipients cannot open, access, or edit the evaluation template unless POD activates it again.
+            </p>
+            {accessResult.deadline && (
+              <p className="pl-6 font-semibold">
+                Recorded Deadline: <span className="underline">{accessResult.deadline}</span>
+              </p>
+            )}
+          </div>
+
+          <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+            <button
+              onClick={() => {
+                if (onBack) {
+                  onBack();
+                } else {
+                  window.location.hash = '';
+                }
+              }}
+              className="btn btn-secondary px-5 py-2.5 rounded-xl font-bold shadow-sm inline-flex items-center gap-2 w-full sm:w-auto justify-center"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Dashboard</span>
+            </button>
+
+            <button
+              onClick={() => setShowAccessModal(true)}
+              className="btn btn-primary px-5 py-2.5 rounded-xl font-bold shadow-md inline-flex items-center gap-2 w-full sm:w-auto justify-center"
+            >
+              <Send className="w-4 h-4" />
+              <span>Request Access / Contact POD</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Request Access / Contact POD Modal */}
+        {showAccessModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in text-left">
+            <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-5 relative">
+              <button
+                onClick={() => setShowAccessModal(false)}
+                className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Send className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-black text-slate-900 dark:text-white">Request Campaign Permission</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Submit an access request directly to the People Operations Department (POD)</p>
+                </div>
+              </div>
+
+              {accessRequestSent ? (
+                <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-center space-y-2">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-600 dark:text-emerald-400 mx-auto" />
+                  <p className="text-sm font-bold text-emerald-900 dark:text-emerald-200">Access Request Dispatched to POD</p>
+                  <p className="text-xs text-emerald-700 dark:text-emerald-300 leading-relaxed">
+                    The People Operations Department has received your notification. You will be updated as soon as the campaign deadline is extended or reactivated.
+                  </p>
+                  <div className="pt-2">
+                    <button
+                      onClick={() => {
+                        setShowAccessModal(false);
+                        if (onBack) onBack();
+                      }}
+                      className="btn btn-primary btn-sm px-4 py-2 font-bold"
+                    >
+                      Return to Dashboard
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 text-xs space-y-1">
+                    <p className="text-slate-500 dark:text-slate-400">Target Campaign: <strong className="text-slate-800 dark:text-slate-200">{accessResult.title || evalData.appraisalPeriod || 'Evaluation Campaign'}</strong></p>
+                    <p className="text-slate-500 dark:text-slate-400">Current Lock: <strong className="text-amber-600 dark:text-amber-400">{accessResult.reason === 'overdue' ? 'Deadline Expired' : 'Campaign Closed by POD'}</strong> {accessResult.deadline ? `(Deadline: ${accessResult.deadline})` : ''}</p>
+                    <p className="text-slate-500 dark:text-slate-400">Requester: <strong className="text-slate-800 dark:text-slate-200">{currentUser.name} ({currentUser.position || 'Employee'}, {currentUser.departmentName})</strong></p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase mb-1">
+                      Reason / Note for POD (Optional)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={accessRequestNote}
+                      onChange={(e) => setAccessRequestNote(e.target.value)}
+                      placeholder="E.g., Requesting temporary reactivation to complete self-assessment / review..."
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2">
+                    {onOpenMessenger ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAccessModal(false);
+                          onOpenMessenger();
+                        }}
+                        className="text-xs font-bold text-brand-600 hover:text-brand-700 dark:text-brand-400 inline-flex items-center gap-1.5"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>Chat directly in Messenger</span>
+                      </button>
+                    ) : <div />}
+
+                    <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setShowAccessModal(false)}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSendingAccessRequest}
+                        onClick={async () => {
+                          setIsSendingAccessRequest(true);
+                          try {
+                            await triggerCampaignAccessRequestNotification(
+                              currentUser,
+                              accessResult.title || evalData.title || evalData.appraisalPeriod || 'Evaluation Campaign',
+                              accessResult.reason || 'closed',
+                              accessRequestNote,
+                              accessResult.deadline,
+                              evalData.id
+                            );
+                            setAccessRequestSent(true);
+                          } catch (err) {
+                            console.error('Failed to submit access request:', err);
+                          } finally {
+                            setIsSendingAccessRequest(false);
+                          }
+                        }}
+                        className="btn btn-primary btn-sm font-bold flex items-center gap-1.5"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>{isSendingAccessRequest ? 'Sending...' : 'Send Request to POD'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 pb-12">
@@ -650,7 +1078,6 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
           <EvaluationTimeline evaluation={evalData} allUsers={allUsers} />
         </div>
       )}
-
       {/* Header Info Card */}
       <div className="bg-white dark:bg-slate-800 rounded-2xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm relative overflow-hidden">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -662,13 +1089,27 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
               <span className="text-xs px-3 py-1 rounded-full font-bold bg-brand-100 text-brand-700 dark:bg-brand-950 dark:text-brand-300 uppercase">
                 {evalData.departmentName}
               </span>
-              <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-300">
+              <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-300 dark:border-orange-800 uppercase">
                 {evalData.workflowType.replace('WORKFLOW_', '')}
               </span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-medium">
-              {evalData.position} • Period: <strong className="text-slate-800 dark:text-slate-200">{evalData.appraisalPeriod}</strong> • Date: {evalData.appraisalDate}
-            </p>
+            <div className="mt-2 space-y-0.5 text-xs text-slate-600 dark:text-slate-400">
+              <p className="font-semibold text-slate-700 dark:text-slate-300">
+                {evalData.position}
+              </p>
+              <p className="font-normal text-slate-700 dark:text-slate-300">
+                <strong className="font-bold text-slate-900 dark:text-white">PERIOD:</strong> {evalData.appraisalPeriod}
+              </p>
+              <p className="font-normal text-slate-700 dark:text-slate-300">
+                <strong className="font-bold text-slate-900 dark:text-white">DATE:</strong> {evalData.appraisalDate}
+              </p>
+              <p className="font-normal text-slate-700 dark:text-slate-300">
+                <strong className="font-bold text-slate-900 dark:text-white">EVALUATION TITLE:</strong> {evaluationTitle}
+              </p>
+              <p className="font-normal text-slate-700 dark:text-slate-300">
+                <strong className="font-bold text-slate-900 dark:text-white">EVALUATION TEMPLATE:</strong> {evaluationTemplateName}
+              </p>
+            </div>
           </div>
 
           {/* Computed Score Pill */}
@@ -700,22 +1141,19 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
               <span>Print Official Scorecard PDF</span>
             </button>
             <button onClick={() => setShowEvidenceModal(true)} className="btn btn-secondary btn-sm">
-              <Paperclip className="w-3.5 h-3.5 text-brand-500" />
               Evidence ({evalData.evidenceFiles.length})
             </button>
             <button onClick={() => setShowTimeline(!showTimeline)} className={`btn btn-sm ${showTimeline ? 'btn-primary' : 'btn-secondary'}`}>
-              <History className="w-3.5 h-3.5 text-brand-500" />
               {showTimeline ? 'Hide Timeline' : 'View Timeline'}
             </button>
             <button onClick={() => setShowAuditModal(true)} className="btn btn-secondary btn-sm">
-              <Sparkles className="w-3.5 h-3.5 text-purple-500" />
               Audit Trail
             </button>
           </div>
 
           {/* Primary Actions */}
           <div className="flex flex-wrap items-center gap-2">
-            {!isReadOnly && (
+            {!isReadOnly && currentUser.role !== 'system_admin' && (
               <button onClick={handleSaveDraft} className="btn btn-secondary btn-sm">
                 <Save className="w-3.5 h-3.5" />
                 Save Draft
@@ -729,7 +1167,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
               </button>
             )}
 
-            {(currentRole === 'dept_head' || currentRole === 'supervisor' || currentUser.isDepartmentHead) && 
+            {(currentRole === 'dept_head' || currentRole === 'supervisor' || (Boolean(currentUser.isDepartmentHead) && currentRole !== 'pod')) && 
              (evalData.status === 'pending_dept_head' || evalData.status === 'pending_supervisor' || evalData.status === 'employee_submitted') && (
               <button onClick={handleFinalizeSupervisor} className="btn btn-success btn-sm">
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -744,7 +1182,8 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
               </button>
             )}
 
-            {currentRole === 'pod' && !isSelfEval && evalData.status === 'pending_pod' && (
+            {(currentRole === 'pod' || currentRole === 'hr_admin' || currentRole === 'system_admin') && !isSelfEval && 
+             (evalData.status === 'pending_pod' || evalData.status === 'supervisor_completed' || evalData.status === 'president_completed' || evalData.status === 'department_head_submitted') && (
               <button onClick={handleValidatePOD} className="btn btn-sm bg-teal-600 hover:bg-teal-700 text-white">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 Validate & Archive
@@ -767,15 +1206,15 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
       {/* Numbered Tab Stepper */}
       {(() => {
         const tabs = [
-          { id: 'part1a' as const, step: 1, label: '1. KPI Evaluation (85%)', sub: 'Performance indicators' },
-          { id: 'part1b' as const, step: 2, label: '2. Core Values (15%)', sub: 'Suitability factors' },
+          { id: 'part1a' as const, step: 1, label: `1. KPI Evaluation (${eligibilityWeight}%)`, sub: 'Performance indicators' },
+          { id: 'part1b' as const, step: 2, label: `2. Core Values (${coreValuesWeight}%)`, sub: 'Suitability factors' },
           { id: 'part2' as const, step: 3, label: '3. Development Plan', sub: 'Employee Self Section' },
           { id: 'part3' as const, step: 4, label: '4. Personnel Action', sub: 'Dept Head / President' },
           { id: 'part4' as const, step: 5, label: '5. POD Evaluation', sub: 'POD / HR Section' },
           { id: 'signatures' as const, step: 6, label: '6. Digital Signatures', sub: 'Verification & Audit' },
         ];
         return (
-          <div className="flex overflow-x-auto gap-1 pb-1">
+          <div className="flex overflow-x-auto gap-1.5 pb-2 scrollbar-none no-scrollbar touch-pan-x">
             {tabs.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
@@ -804,7 +1243,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
             <div>
               <h3 className="font-bold text-slate-900 dark:text-white text-base">
-                PART 1A: EVALUATION ON ELIGIBILITY FACTORS (KPIs - 85%)
+                PART 1A: EVALUATION ON ELIGIBILITY FACTORS (KPIs - {eligibilityWeight}%)
               </h3>
               <p className="text-xs text-slate-500">
                 Scale: 4 = Exceeds Expectations, 3 = Meets Expectations, 2 = Barely Meets, 1 = Did Not Meet
@@ -835,114 +1274,216 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
                 </div>
 
                 <div className="divide-y divide-slate-200 dark:divide-slate-700/80">
-                  {kpis.map((kpi) => (
-                    <div key={kpi.kpiId} className="p-4 bg-white dark:bg-slate-900 hover:bg-slate-50/50 dark:hover:bg-slate-800/60 transition-colors">
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                        
-                        <div className="lg:col-span-5 space-y-1.5">
-                          <p className="font-bold text-sm text-slate-900 dark:text-white">{kpi.name}</p>
-                          <div className="bg-slate-50 dark:bg-slate-950/80 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1">
-                            {kpi.standards.map((st) => (
-                              <div
-                                key={st.rating}
-                                className={`p-1 rounded text-[11px] ${
-                                  (kpi.presidentRating || kpi.supervisorRating || kpi.selfRating) === st.rating
-                                    ? 'bg-brand-100 dark:bg-brand-950 font-bold text-brand-800 dark:text-brand-300 border border-brand-300 dark:border-brand-800'
-                                    : 'text-slate-600 dark:text-slate-300'
-                                }`}
-                              >
-                                <strong>{st.rating}</strong>: {st.description}
+                  {kpis.map((kpi) => {
+                    const latestRating = getLatestAdjustedRating(kpi);
+                    const isSupervisorAdjusted = kpi.supervisorRating > 0 && kpi.selfRating > 0 && kpi.supervisorRating !== kpi.selfRating;
+                    const podValue = kpi.presidentRating || kpi.podRating || 0;
+                    const prevRatingBeforePod = kpi.supervisorRating || kpi.selfRating || 0;
+                    const isPodAdjusted = podValue > 0 && prevRatingBeforePod > 0 && podValue !== prevRatingBeforePod;
+
+                    const formatRatingText = (rating?: number): string => {
+                      if (!rating || rating <= 0) return '—';
+                      switch (rating) {
+                        case 4: return '4 - Exceeds';
+                        case 3: return '3 - Meets';
+                        case 2: return '2 - Barely';
+                        case 1: return '1 - Not Met';
+                        default: return `${rating}.00`;
+                      }
+                    };
+
+                    return (
+                      <div key={kpi.kpiId} className="p-4 bg-white dark:bg-slate-900 hover:bg-slate-50/50 dark:hover:bg-slate-800/60 transition-colors space-y-3">
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                          
+                          {/* Column 1: KPI Details & Standards (lg:col-span-4) */}
+                          <div className="lg:col-span-4 space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <p className="font-bold text-sm text-slate-900 dark:text-white">{kpi.name}</p>
+                              <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                                Weight: {kpi.weightPercent}%
+                              </span>
+                            </div>
+                            <div className="bg-slate-50 dark:bg-slate-950/80 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1">
+                              {kpi.standards.map((st: RatingStandard) => (
+                                <div
+                                  key={st.rating}
+                                  className={`p-1 rounded text-[11px] ${
+                                    latestRating === st.rating
+                                      ? 'bg-brand-100 dark:bg-brand-950 font-bold text-brand-800 dark:text-brand-300 border border-brand-300 dark:border-brand-800'
+                                      : 'text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  <strong>{st.rating}</strong>: {st.description}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* Column 2: Rating Adjustment Workflow Pipeline (lg:col-span-5) */}
+                          <div className="lg:col-span-5 space-y-2">
+                            <div className="flex items-center justify-between text-xs font-semibold">
+                              <span className="text-slate-600 dark:text-slate-300 font-bold uppercase tracking-wider text-[10px]">
+                                Rating Adjustment Pipeline
+                              </span>
+                              <span className="text-slate-600 dark:text-slate-300 text-xs">
+                                Weighted Score: <strong className="text-brand-600 dark:text-brand-400 text-sm font-black">{kpi.weightedScore.toFixed(2)}</strong>
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 bg-slate-100 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
+                              {/* Step 1: Initial (Self) */}
+                              <div className={`p-2 rounded-lg border text-xs flex flex-col justify-between ${
+                                canEditEmployeeSection
+                                  ? 'border-brand-500 bg-brand-50/60 dark:bg-brand-950/40 text-brand-950 dark:text-brand-100 ring-1 ring-brand-500/30'
+                                  : kpi.selfRating > 0
+                                    ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200'
+                                    : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/50 dark:bg-slate-900/30 text-slate-400'
+                              }`}>
+                                <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                                  1. Initial (Self)
+                                </div>
+                                {canEditEmployeeSection ? (
+                                  <select
+                                    value={kpi.selfRating || 0}
+                                    onChange={(e) => handleRatingChange(kpi.kpiId, 'self', Number(e.target.value))}
+                                    className="w-full px-1 py-1 rounded border border-brand-400 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-900 dark:text-white"
+                                  >
+                                    <option value={0}>Select...</option>
+                                    <option value={4}>4 - Exceeds</option>
+                                    <option value={3}>3 - Meets</option>
+                                    <option value={2}>2 - Barely</option>
+                                    <option value={1}>1 - Not Met</option>
+                                  </select>
+                                ) : (
+                                  <div className="font-bold text-[11px] truncate">
+                                    {kpi.selfRating > 0 ? formatRatingText(kpi.selfRating) : <span className="italic text-slate-400">None</span>}
+                                  </div>
+                                )}
                               </div>
+
+                              {/* Step 2: Supervisor / IS Adjustment */}
+                              <div className={`p-2 rounded-lg border text-xs flex flex-col justify-between ${
+                                canEditDeptHeadSection
+                                  ? 'border-purple-500 bg-purple-50/60 dark:bg-purple-950/40 text-purple-950 dark:text-purple-100 ring-1 ring-purple-500/30'
+                                  : kpi.supervisorRating > 0
+                                    ? 'border-purple-200 dark:border-purple-900/60 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200'
+                                    : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/50 dark:bg-slate-900/30 text-slate-400'
+                              }`}>
+                                <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400 mb-1">
+                                  <span>2. IS Adjust</span>
+                                  {isSupervisorAdjusted && (
+                                    <span className="text-[8px] px-1 py-0.2 rounded bg-purple-100 dark:bg-purple-900 text-purple-700 dark:text-purple-300 font-bold">
+                                      Adj
+                                    </span>
+                                  )}
+                                </div>
+                                {canEditDeptHeadSection ? (
+                                  <select
+                                    value={kpi.supervisorRating || 0}
+                                    onChange={(e) => handleRatingChange(kpi.kpiId, 'supervisor', Number(e.target.value))}
+                                    className="w-full px-1 py-1 rounded border border-purple-400 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-900 dark:text-white"
+                                  >
+                                    <option value={0}>Adjust...</option>
+                                    <option value={4}>4 - Exceeds</option>
+                                    <option value={3}>3 - Meets</option>
+                                    <option value={2}>2 - Barely</option>
+                                    <option value={1}>1 - Not Met</option>
+                                  </select>
+                                ) : (
+                                  <div className="font-bold text-[11px] truncate">
+                                    {kpi.supervisorRating > 0 ? (
+                                      formatRatingText(kpi.supervisorRating)
+                                    ) : (
+                                      <span className="italic text-slate-400">—</span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Step 3: POD / President Final Adjustment */}
+                              <div className={`p-2 rounded-lg border text-xs flex flex-col justify-between ${
+                                (canEditPresidentSection || canEditPODSection)
+                                  ? 'border-amber-500 bg-amber-50/60 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100 ring-1 ring-amber-500/30'
+                                  : podValue > 0
+                                    ? 'border-amber-200 dark:border-amber-900/60 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200'
+                                    : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-100/50 dark:bg-slate-900/30 text-slate-400'
+                              }`}>
+                                <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 mb-1">
+                                  <span>3. POD Adjust</span>
+                                  {isPodAdjusted && (
+                                    <span className="text-[8px] px-1 py-0.2 rounded bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300 font-bold">
+                                      Adj
+                                    </span>
+                                  )}
+                                </div>
+                                {(canEditPresidentSection || canEditPODSection) ? (
+                                  <select
+                                    value={podValue}
+                                    onChange={(e) => handleRatingChange(kpi.kpiId, canEditPresidentSection ? 'president' : 'pod', Number(e.target.value))}
+                                    className="w-full px-1 py-1 rounded border border-amber-400 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-900 dark:text-white"
+                                  >
+                                    <option value={0}>Adjust...</option>
+                                    <option value={4}>4 - Exceeds</option>
+                                    <option value={3}>3 - Meets</option>
+                                    <option value={2}>2 - Barely</option>
+                                    <option value={1}>1 - Not Met</option>
+                                  </select>
+                                ) : (
+                                  <div className="font-bold text-[11px] truncate">
+                                    {podValue > 0 ? (
+                                      formatRatingText(podValue)
+                                    ) : (
+                                      <span className="italic text-slate-400">—</span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Step 4: Final Effective Rating */}
+                              <div className="p-2 rounded-lg border border-emerald-300 dark:border-emerald-700/80 bg-emerald-50/80 dark:bg-emerald-950/50 text-emerald-950 dark:text-emerald-100 text-xs flex flex-col justify-between">
+                                <div className="text-[9px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300 mb-1">
+                                  Final Rating
+                                </div>
+                                <div className="font-black text-[11px] text-emerald-800 dark:text-emerald-200 truncate">
+                                  {latestRating > 0 ? formatRatingText(latestRating) : <span className="italic text-slate-400">Pending</span>}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Column 3: Comments / STAR Evidence (lg:col-span-3) */}
+                          <div className="lg:col-span-3">
+                            <label className="block text-[10px] font-bold text-slate-400 dark:text-slate-400 uppercase mb-1">
+                              Comments / STAR Evidence
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={kpi.comments}
+                              disabled={!canEditEmployeeSection && !canEditDeptHeadSection && !canEditPresidentSection && !canEditPODSection}
+                              onChange={(e) => handleKPICommentChange(kpi.kpiId, e.target.value)}
+                              placeholder="Specific evidence details..."
+                              className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500"
+                            />
+                          </div>
+
+                        </div>
+
+                        {/* Rating Adjustment History Audit Sub-row */}
+                        {Array.isArray(kpi.ratingHistory) && kpi.ratingHistory.length > 0 && (
+                          <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[10px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
+                            <span className="font-bold uppercase tracking-wider text-[9px] text-slate-400">Adjustment History:</span>
+                            {kpi.ratingHistory.map((adj: RatingAdjustment, hIdx: number) => (
+                              <span key={hIdx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300">
+                                <strong className="capitalize">{adj.role}</strong> ({adj.adjustedBy}): {adj.previousRating || 0} ➔ <strong className="text-brand-600 dark:text-brand-400">{adj.newRating}</strong>
+                              </span>
                             ))}
                           </div>
-                        </div>
-
-                        <div className="lg:col-span-4 space-y-3">
-                          <div className="flex items-center justify-between text-xs font-semibold">
-                            <span className="text-slate-600 dark:text-slate-300">Weight: <strong className="text-slate-900 dark:text-white">{kpi.weightPercent}%</strong></span>
-                            <span className="text-slate-600 dark:text-slate-300">Score: <strong className="text-brand-600 dark:text-brand-400 text-sm font-bold">{kpi.weightedScore.toFixed(2)}</strong></span>
-                          </div>
-
-                          <div className="grid grid-cols-3 gap-2 bg-slate-100 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-                            <div>
-                              <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase mb-1">Self Rating</p>
-                              <select
-                                value={kpi.selfRating || 0}
-                                disabled={!canEditEmployeeSection}
-                                onChange={(e) => handleRatingChange(kpi.kpiId, 'self', Number(e.target.value))}
-                                className={`w-full px-2 py-1.5 rounded-lg border text-xs font-bold ${
-                                  canEditEmployeeSection
-                                    ? 'border-brand-500 bg-brand-50/50 text-brand-900 ring-2 ring-brand-500/20'
-                                    : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100'
-                                }`}
-                              >
-                                <option value={0}>Select...</option>
-                                <option value={4}>4 - Exceeds</option>
-                                <option value={3}>3 - Meets</option>
-                                <option value={2}>2 - Barely Meets</option>
-                                <option value={1}>1 - Did Not Meet</option>
-                              </select>
-                            </div>
-
-                            <div>
-                              <p className="text-[10px] font-bold text-purple-600 dark:text-purple-400 uppercase mb-1">IS Rating</p>
-                              <select
-                                value={kpi.supervisorRating || 0}
-                                disabled={!canEditDeptHeadSection}
-                                onChange={(e) => handleRatingChange(kpi.kpiId, 'supervisor', Number(e.target.value))}
-                                className={`w-full px-2 py-1.5 rounded-lg border text-xs font-bold ${
-                                  canEditDeptHeadSection 
-                                    ? 'border-purple-500 bg-purple-50 dark:bg-purple-950 text-purple-900 dark:text-purple-100 ring-2 ring-purple-500/20' 
-                                    : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100'
-                                }`}
-                              >
-                                <option value={0}>Select...</option>
-                                <option value={4}>4 - Exceeds</option>
-                                <option value={3}>3 - Meets</option>
-                                <option value={2}>2 - Barely Meets</option>
-                                <option value={1}>1 - Did Not Meet</option>
-                              </select>
-                            </div>
-
-                            <div>
-                              <p className="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase mb-1">President</p>
-                              <select
-                                value={kpi.presidentRating || 0}
-                                disabled={!canEditPresidentSection}
-                                onChange={(e) => handleRatingChange(kpi.kpiId, 'president', Number(e.target.value))}
-                                className={`w-full px-2 py-1.5 rounded-lg border text-xs font-bold ${
-                                  canEditPresidentSection
-                                    ? 'border-amber-500 bg-amber-50 dark:bg-amber-950 text-amber-900 ring-2 ring-amber-500/20'
-                                    : 'border-slate-300 dark:border-slate-600 bg-amber-50/50 dark:bg-amber-950/30 text-slate-900 dark:text-slate-100'
-                                }`}
-                              >
-                                <option value={0}>Select...</option>
-                                <option value={4}>4 - Exceeds</option>
-                                <option value={3}>3 - Meets</option>
-                                <option value={2}>2 - Barely Meets</option>
-                                <option value={1}>1 - Did Not Meet</option>
-                              </select>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="lg:col-span-3">
-                          <label className="block text-[10px] font-bold text-slate-400 dark:text-slate-400 uppercase mb-1">
-                            Comments / STAR Evidence
-                          </label>
-                          <textarea
-                            rows={3}
-                            value={kpi.comments}
-                            disabled={!canEditEmployeeSection && !canEditDeptHeadSection && !canEditPresidentSection}
-                            onChange={(e) => handleKPICommentChange(kpi.kpiId, e.target.value)}
-                            placeholder="Specific evidence details..."
-                            className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500"
-                          />
-                        </div>
+                        )}
 
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             );
@@ -956,7 +1497,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
             <div>
               <h3 className="font-bold text-slate-900 dark:text-white text-base">
-                PART 1B: EVALUATION ON SUITABILITY FACTORS (CORE VALUES - 15%)
+                PART 1B: EVALUATION ON SUITABILITY FACTORS (CORE VALUES - {coreValuesWeight}%)
               </h3>
               <p className="text-xs text-slate-500">
                 Integrity, Respect, Accountability, Innovation, Customer Focus, Teamwork, Leadership
@@ -971,7 +1512,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
           </div>
 
           <div className="space-y-4">
-            {evalData.coreValueRatings.map((cv) => (
+            {effectiveCoreValueRatings.map((cv) => (
               <div key={cv.coreValueId} className="p-5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
@@ -979,11 +1520,11 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
                     <p className="text-xs text-slate-500 dark:text-slate-300">{cv.description}</p>
                   </div>
                   <div className="bg-white dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold text-brand-600 dark:text-brand-400">
-                    Weighted Score: {cv.weightedScore.toFixed(2)} (15%)
+                     Weighted Score: {cv.weightedScore.toFixed(2)} ({((cv as any).weightPercent ?? (coreValuesWeight / (effectiveCoreValueRatings.length || 4))).toFixed(2)}%)
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase mb-1">POD Rating (1-4)</label>
                     <input
@@ -1171,7 +1712,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
                   { type: 'salary_adjustment', label: 'Salary Adjustment', desc: 'Merit-based annual increase' },
                   { type: 'regularization', label: 'Regularization', desc: 'Confirm permanent status' },
                   { type: 'transfer', label: 'Transfer', desc: 'Reassignment to another unit' },
-                  { type: 'pip', label: 'Performance Improvement Plan (PIP)', desc: 'Required for NI/Satisfactory rating' },
+                  { type: 'pip', label: 'Performance/ Values Improvement Plan ( PIP/VIP)', desc: 'Required for NI/Satisfactory rating' },
                   { type: 'termination', label: 'Termination', desc: 'Separation of employment' },
                   { type: 'no_action', label: 'No Action Required', desc: 'Maintain current status' },
                 ].map((item) => (
@@ -1231,7 +1772,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
                 POD Suitability & Quality Validation
               </h4>
               <p className="text-xs text-indigo-700 dark:text-indigo-300">
-                Overall Core Values Weighted Rating: <strong>{evalData.totalCoreValuesWeightedRating.toFixed(2)}</strong> / 15.00%
+                Overall Core Values Weighted Rating: <strong>{evalData.totalCoreValuesWeightedRating.toFixed(2)}</strong> / {coreValuesWeight.toFixed(2)}%
               </p>
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase mb-1">
@@ -1642,6 +2183,69 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
                 Dismiss & Retry
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Sticky Quick Action Bar */}
+      {!isReadOnly && (
+        <div className="lg:hidden fixed bottom-14 left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-3 py-2 flex items-center justify-between gap-2 shadow-[0_-2px_12px_rgba(0,0,0,0.08)]">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[10px] uppercase font-bold text-slate-400">Score:</span>
+            <span className="text-xs font-black text-brand-600 dark:text-brand-400 truncate">
+              {evalData.finalRating.toFixed(2)}/4.00
+            </span>
+            <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 truncate max-w-[80px]">
+              {evalData.ratingClassification}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {currentUser.role !== 'system_admin' && (
+              <button
+                type="button"
+                onClick={handleSaveDraft}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors"
+                title="Save Draft"
+              >
+                Save
+              </button>
+            )}
+
+            {isSelfEval && (evalData.status === 'draft' || evalData.status === 'reopened') && (
+              <button
+                type="button"
+                onClick={handleSubmitEmployee}
+                className="px-3 py-1.5 rounded-lg bg-[#E96B1A] hover:bg-[#D45A0E] text-white text-xs font-extrabold shadow-sm transition-colors flex items-center gap-1"
+              >
+                <Send className="w-3 h-3" />
+                <span>Submit</span>
+              </button>
+            )}
+
+            {(currentRole === 'dept_head' || currentRole === 'supervisor' || (Boolean(currentUser.isDepartmentHead) && currentRole !== 'pod')) && 
+             (evalData.status === 'pending_dept_head' || evalData.status === 'pending_supervisor' || evalData.status === 'employee_submitted') && (
+              <button
+                type="button"
+                onClick={handleFinalizeSupervisor}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm transition-colors flex items-center gap-1"
+              >
+                <CheckCircle2 className="w-3 h-3" />
+                <span>Submit POD</span>
+              </button>
+            )}
+
+            {(currentRole === 'pod' || currentRole === 'hr_admin' || currentRole === 'system_admin') && !isSelfEval && 
+             (evalData.status === 'pending_pod' || evalData.status === 'supervisor_completed' || evalData.status === 'president_completed' || evalData.status === 'department_head_submitted') && (
+              <button
+                type="button"
+                onClick={handleValidatePOD}
+                className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-extrabold shadow-sm transition-colors flex items-center gap-1"
+              >
+                <ShieldCheck className="w-3 h-3" />
+                <span>Archive</span>
+              </button>
+            )}
           </div>
         </div>
       )}

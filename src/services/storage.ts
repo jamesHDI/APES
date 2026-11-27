@@ -1,5 +1,6 @@
-import { User, Department, EvaluationTemplate, EvaluationCycle, EvaluationDeployment, Evaluation, AuditLog, Role, EvaluationHistory, EvaluationScorecardArchive } from '../types';
+import { User, Department, EvaluationTemplate, EvaluationCycle, EvaluationDeployment, Evaluation, AuditLog, Role, EvaluationHistory, EvaluationScorecardArchive, CalibrationRequest, DirectMessage } from '../types';
 import { MASTER_SALES_EVALUATION_TEMPLATE } from '../constants/masterSalesTemplate';
+import { MASTER_EMPLOYEES, MASTER_COMPANIES } from '../constants/masterOrganization';
 import { 
   saveEmployeeToSupabase, 
   saveEmployeeToSupabaseDetailed,
@@ -27,252 +28,61 @@ const EVALUATIONS_KEY = 'apes_evaluations_v3';
 const AUDIT_LOGS_KEY = 'apes_audit_logs_v3';
 const EVALUATION_HISTORY_KEY = 'apes_evaluation_history_v3';
 const SCORECARD_ARCHIVES_KEY = 'apes_scorecard_archives_v3';
+const CALIBRATION_REQUESTS_KEY = 'apes_calibration_requests_v1';
+const DIRECT_MESSAGES_KEY = 'apes_direct_messages_v1';
 
-// Initial Pre-seeded Enterprise Data
-export const SEED_USERS: User[] = [
-  // ── DEFAULT SYSTEM ADMINISTRATOR ─────────────────────────────────────────────
-  {
-    id: 'usr_default_admin',
-    employeeNumber: 'ADMIN-001',
-    firstName: 'System',
-    middleName: '',
-    lastName: 'Administrator',
-    name: 'System Administrator',
-    email: 'Admin.Systemad@hdiadventures.com',
-    username: 'Admin.Systemad',
-    password: 'ADMIN',
-    contactNumber: '',
-    role: 'system_admin',
-    departmentId: 'dept_adm',
-    departmentName: 'Admin',
-    position: 'System Administrator',
-    employmentStatus: 'Regular',
-    dateHired: '2024-01-01',
-    avatarUrl: 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80',
-    isActive: true,
-    isApproved: true,
-    approvalStatus: 'approved',
-    requiresPasswordChange: true,
-  },
-  // ── OFFICIAL DEPARTMENT HEADS ──────────────────────────────────────────────
-  {
-    id: 'usr_dh_acc',
-    employeeNumber: 'DH-ACC-01',
-    firstName: 'Mary Anne',
-    lastName: 'Murphy',
-    name: 'Mary Anne Murphy',
-    email: 'maryanne.murphy@hdiadventures.com',
-    username: 'maryanne.murphy',
-    password: 'password',
-    role: 'dept_head',
-    departmentId: 'dept_acc',
-    departmentName: 'Accounting',
-    position: 'Department Head - Accounting',
-    isDepartmentHead: true,
-    isActive: true,
-    isApproved: true,
-    approvalStatus: 'approved',
-    avatarUrl: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'usr_dh_adm',
-    employeeNumber: 'DH-ADM-01',
-    firstName: 'James Ivan',
-    lastName: 'Abendan',
-    name: 'James Ivan Abendan',
-    email: 'james.abendan@hdiadventures.com',
-    username: 'james.abendan',
-    password: 'password',
-    role: 'dept_head',
-    departmentId: 'dept_adm',
-    departmentName: 'Admin',
-    position: 'Department Head - Admin',
-    isDepartmentHead: true,
-    isActive: true,
-    isApproved: true,
-    approvalStatus: 'approved',
-    avatarUrl: 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'usr_dh_bmc',
-    employeeNumber: 'DH-BMC-01',
-    firstName: 'Rara',
-    lastName: 'Carrillo',
-    name: 'Rara Carrillo',
-    email: 'rara.carrillo@hdiadventures.com',
-    username: 'rara.carrillo',
-    password: 'password',
-    role: 'dept_head',
-    departmentId: 'dept_bmc',
-    departmentName: 'BMC',
-    position: 'Department Head - BMC',
-    isDepartmentHead: true,
-    isActive: true,
-    isApproved: true,
-    approvalStatus: 'approved',
-    avatarUrl: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'usr_dh_fop',
-    employeeNumber: 'DH-FOP-01',
-    firstName: 'Emman',
-    lastName: 'Buenaventura',
-    name: 'Emman Buenaventura',
-    email: 'emman.buenaventura@hdiadventures.com',
-    username: 'emman.buenaventura',
-    role: 'president',
-    departmentId: 'dept_fop',
-    departmentName: 'Finance / Office of the President',
-    position: 'President & Department Head - Finance / Office of the President',
-    isDepartmentHead: true,
-    isActive: true,
-    isApproved: true,
-    approvalStatus: 'approved',
-    avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'usr_dh_gaw',
-    employeeNumber: 'DH-GAW-01',
-    firstName: 'Melette',
-    lastName: 'Floresca',
-    name: 'Melette Floresca',
-    email: 'melette.floresca@hdiadventures.com',
-    username: 'melette.floresca',
-    password: 'password',
-    role: 'dept_head',
-    departmentId: 'dept_gaw',
-    departmentName: 'GA & World',
-    position: 'Department Head - GA & World',
-    isDepartmentHead: true,
-    isActive: true,
-    isApproved: true,
-    approvalStatus: 'approved',
-    avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'usr_dh_leg',
-    employeeNumber: 'DH-LGL-01',
-    firstName: 'Jem',
-    lastName: 'delos Santos',
-    name: 'Jem delos Santos',
-    email: 'jem.delossantos@hdiadventures.com',
-    username: 'jem.delossantos',
-    password: 'password',
-    role: 'dept_head',
-    departmentId: 'dept_leg',
-    departmentName: 'Legal',
-    position: 'Department Head - Legal',
-    isDepartmentHead: true,
-    isActive: true,
-    isApproved: true,
-    approvalStatus: 'approved',
-    avatarUrl: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=150&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'usr_dh_mkt',
-    employeeNumber: 'DH-MKT-01',
-    firstName: 'Pam',
-    lastName: 'Fernando',
-    name: 'Pam Fernando',
-    email: 'pam.fernando@hdiadventures.com',
-    username: 'pam.fernando',
-    password: 'password',
-    role: 'dept_head',
-    departmentId: 'dept_mkt',
-    departmentName: 'Marketing',
-    position: 'Department Head - Marketing',
-    isDepartmentHead: true,
-    isActive: true,
-    isApproved: true,
-    approvalStatus: 'approved',
-    avatarUrl: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'usr_dh_ops',
-    employeeNumber: 'DH-OPS-01',
-    firstName: 'Jun',
-    lastName: 'Embuido',
-    name: 'Jun Embuido',
-    email: 'jun.embuido@hdiadventures.com',
-    username: 'jun.embuido',
-    password: 'password',
-    role: 'dept_head',
-    departmentId: 'dept_ops',
-    departmentName: 'Operations',
-    position: 'Department Head - Operations',
-    isDepartmentHead: true,
-    isActive: true,
-    isApproved: true,
-    approvalStatus: 'approved',
-    avatarUrl: 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'usr_dh_pohr',
-    employeeNumber: 'DH-POHR-01',
-    firstName: 'Malene',
-    lastName: 'Pellazo',
-    name: 'Malene Pellazo',
-    email: 'malene.pellazo@hdiadventures.com',
-    username: 'malene.pellazo',
-    password: 'password',
-    role: 'pod',
-    departmentId: 'dept_pohr',
-    departmentName: 'People Operations (HR)',
-    position: 'Department Head - People Operations (HR)',
-    isDepartmentHead: true,
-    isActive: true,
-    isApproved: true,
-    approvalStatus: 'approved',
-    avatarUrl: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150&auto=format&fit=crop&q=80',
-  },
-  // ── DEMO REGULAR EMPLOYEES & SUPERVISORS ──────────────────────────────────────
-  {
-    id: 'usr_sup_sales_01',
-    employeeNumber: 'SUP-SLS-01',
-    firstName: 'Juan',
-    lastName: 'Dela Cruz',
-    name: 'Juan Dela Cruz',
-    email: 'supervisor.sales@hdiadventures.com',
-    username: 'supervisor.sales',
-    password: 'password',
-    contactNumber: '',
-    role: 'supervisor',
-    departmentId: 'dept_sls',
-    departmentName: 'Sales',
-    position: 'Sales Team Lead / Immediate Supervisor',
-    employmentStatus: 'Regular',
-    dateHired: '2023-05-10',
-    avatarUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=150&auto=format&fit=crop&q=80',
-    isActive: true,
-    isApproved: true,
-    approvalStatus: 'approved',
-    requiresPasswordChange: false,
-  }
-];
+// Initial Pre-seeded Enterprise Data derived from Excel Master List Report
+export const SEED_USERS: User[] = MASTER_EMPLOYEES;
 
 export const SEED_DEPARTMENTS: Department[] = [
-  { id: 'dept_acc', name: 'Accounting', code: 'ACC', headId: 'usr_dh_acc', headName: 'Mary Anne Murphy', employeeCount: 10, isActive: true },
-  { id: 'dept_adm', name: 'Admin', code: 'ADM', headId: 'usr_dh_adm', headName: 'James Ivan Abendan', employeeCount: 8, isActive: true },
-  { id: 'dept_bmc', name: 'BMC', code: 'BMC', headId: 'usr_dh_bmc', headName: 'Rara Carrillo', employeeCount: 12, isActive: true },
-  { id: 'dept_fop', name: 'Finance / Office of the President', code: 'FOP', headId: 'usr_dh_fop', headName: 'Emman Buenaventura', employeeCount: 15, isActive: true },
-  { id: 'dept_gaw', name: 'GA & World', code: 'GAW', headId: 'usr_dh_gaw', headName: 'Melette Floresca', employeeCount: 14, isActive: true },
-  { id: 'dept_leg', name: 'Legal', code: 'LGL', headId: 'usr_dh_leg', headName: 'Jem delos Santos', employeeCount: 6, isActive: true },
-  { id: 'dept_mkt', name: 'Marketing', code: 'MKT', headId: 'usr_dh_mkt', headName: 'Pam Fernando', employeeCount: 16, isActive: true },
-  { id: 'dept_ops', name: 'Operations', code: 'OPS', headId: 'usr_dh_ops', headName: 'Jun Embuido', employeeCount: 25, isActive: true },
-  { id: 'dept_pohr', name: 'People Operations (HR)', code: 'POHR', headId: 'usr_dh_pohr', headName: 'Malene Pellazo', employeeCount: 9, isActive: true },
-  { id: 'dept_sls', name: 'Sales', code: 'SLS', headId: 'usr_dh_sls', headName: 'Grazie Esguerra', employeeCount: 22, isActive: true },
+  // HDI WORLD
+  { id: 'dept_ops_hdiw', name: 'Operations', code: 'OPS-HDIW', companyName: 'HDI WORLD', headId: 'usr_r132', headName: 'Ma. Emily Floresca', employeeCount: 4, isActive: true },
+  { id: 'dept_wh_hdiw', name: 'Warehouse', code: 'WH-HDIW', companyName: 'HDI WORLD', headId: 'usr_e1572', headName: 'Lucil Osorio', employeeCount: 2, isActive: true },
+  { id: 'dept_cebu_hdiw', name: 'Cebu Branch', code: 'CEBU-HDIW', companyName: 'HDI WORLD', headId: 'usr_r132', headName: 'Ma. Emily Floresca', employeeCount: 3, isActive: true },
+  { id: 'dept_acctg_ga_hdiw', name: 'Acctg and GA', code: 'ACC-HDIW', companyName: 'HDI WORLD', headId: 'usr_e1714', headName: 'Dana Miran', employeeCount: 1, isActive: true },
+  { id: 'dept_branch_ops_hdiw', name: 'Branch Operations', code: 'BOPS-HDIW', companyName: 'HDI WORLD', headId: 'usr_r132', headName: 'Ma. Emily Floresca', employeeCount: 1, isActive: true },
+  { id: 'dept_davao_hdiw', name: 'Davao branch', code: 'DAV-HDIW', companyName: 'HDI WORLD', headId: 'usr_e1396', headName: 'Junielyn Nuique', employeeCount: 1, isActive: true },
+
+  // HILLCROFT PROPERTIES
+  { id: 'dept_ga_hill', name: 'General Affairs', code: 'GA-HILL', companyName: 'Hillcroft Properties', headId: 'usr_r132', headName: 'Ma. Emily Floresca', employeeCount: 2, isActive: true },
+  { id: 'dept_fa_hill', name: 'Finance and Accounting', code: 'FA-HILL', companyName: 'Hillcroft Properties', headId: 'usr_e1806', headName: 'Mary Anne Murphy', employeeCount: 1, isActive: true },
+
+  // CAPITAL GROWTH PROPERTIES
+  { id: 'dept_cb_cgp', name: 'Compensation & Benefits', code: 'CB-CGP', companyName: 'Capital Growth Properties', headId: 'usr_e984', headName: 'Judycel Delos Reyes', employeeCount: 3, isActive: true },
+  { id: 'dept_chair_cgp', name: 'Office of the Chairman', code: 'CHAIR-CGP', companyName: 'Capital Growth Properties', headId: 'usr_ceo_brandon', headName: 'Brandon Chia', employeeCount: 1, isActive: true },
+  { id: 'dept_ga_cgp', name: 'General Affairs', code: 'GA-CGP', companyName: 'Capital Growth Properties', headId: 'usr_r132', headName: 'Ma. Emily Floresca', employeeCount: 2, isActive: true },
+  { id: 'dept_fa_cgp', name: 'Finance and Accounting', code: 'FA-CGP', companyName: 'Capital Growth Properties', headId: 'usr_e1714', headName: 'Dana Miran', employeeCount: 1, isActive: true },
+  { id: 'dept_legal_cgp', name: 'Legal', code: 'LEG-CGP', companyName: 'Capital Growth Properties', headId: 'usr_e1813', headName: 'Jemimah Naomi De Los Santos', employeeCount: 1, isActive: true },
+
+  // ERMINLAND PROPERTIES
+  { id: 'dept_ga_erm', name: 'General Affairs', code: 'GA-ERM', companyName: 'Erminland Properties', headId: 'usr_r132', headName: 'Ma. Emily Floresca', employeeCount: 1, isActive: true },
+  { id: 'dept_fin_erm', name: 'Finance', code: 'FIN-ERM', companyName: 'Erminland Properties', headId: 'usr_e1806', headName: 'Mary Anne Murphy', employeeCount: 1, isActive: true },
+  { id: 'dept_bmc_erm', name: 'BMC', code: 'BMC-ERM', companyName: 'Erminland Properties', headId: 'usr_e1538', headName: 'Pamela Maureen Fernando', employeeCount: 1, isActive: true },
+
+  // STANFORD
+  { id: 'dept_ops_stan', name: 'Operations', code: 'OPS-STAN', companyName: 'Stanford', headId: 'usr_ceo_brandon', headName: 'Brandon Chia', employeeCount: 1, isActive: true },
+
+  // ADVENTURES
+  { id: 'dept_exec_adv', name: 'Executive Office', code: 'EXEC-ADV', companyName: 'Adventures', headId: 'usr_ceo_brandon', headName: 'Brandon Chia', employeeCount: 1, isActive: true },
+  { id: 'dept_ops_adv', name: 'Operations', code: 'OPS-ADV', companyName: 'Adventures', headId: 'usr_e1115', headName: 'Manuel, Jr. Embuido', employeeCount: 8, isActive: true },
+  { id: 'dept_sales_adv', name: 'Sales', code: 'SLS-ADV', companyName: 'Adventures', headId: 'usr_e1147', headName: 'Gracia Esguerra', employeeCount: 4, isActive: true },
+  { id: 'dept_fa_adv', name: 'Finance and Accounting', code: 'FA-ADV', companyName: 'Adventures', headId: 'usr_e1752', headName: 'Emmanuel Buenaventura', employeeCount: 6, isActive: true },
+  { id: 'dept_pod_adv', name: 'Peoples Ops', code: 'POD-ADV', companyName: 'Adventures', headId: 'usr_e1527', headName: 'Maria Elena Pellazo', employeeCount: 1, isActive: true },
+  { id: 'dept_legal_adv', name: 'Peoples Ops Legal', code: 'LEG-ADV', companyName: 'Adventures', headId: 'usr_e1813', headName: 'Jemimah Naomi De Los Santos', employeeCount: 3, isActive: true },
+  { id: 'dept_bmc_adv', name: 'BMC', code: 'BMC-ADV', companyName: 'Adventures', headId: 'usr_e1302', headName: 'Anmer Carrillo', employeeCount: 4, isActive: true },
+  { id: 'dept_adm_adv', name: 'Administration', code: 'ADM-ADV', companyName: 'Adventures', headId: 'usr_e1787', headName: 'James Ivan Luigi Abendan', employeeCount: 7, isActive: true },
 ];
 
 export const SEED_CYCLES: EvaluationCycle[] = [
   {
-    id: 'cycle_2025_annual',
-    name: 'FY 2025 Annual Performance Evaluation',
-    period: 'January 1, 2025 - December 31, 2025',
-    startDate: '2025-01-01',
-    endDate: '2025-12-31',
+    id: 'cycle_2026_annual',
+    name: 'FY 2026 Annual Performance Evaluation',
+    period: 'January 1, 2026 - December 31, 2026',
+    startDate: '2026-01-01',
+    endDate: '2026-12-31',
     status: 'active',
-    totalAssigned: 137,
-    completedCount: 42
+    totalAssigned: 60,
+    completedCount: 18
   }
 ];
 
@@ -282,17 +92,114 @@ export const SEED_TEMPLATES: EvaluationTemplate[] = [
 
 export const SEED_EVALUATIONS: Evaluation[] = [];
 
+export const isExcludedUser = (u: User) =>
+  !u ||
+  u.name === 'Juan Dela Cruz' ||
+  u.name === 'Maritess Bacle' ||
+  u.name === 'Grazie Esguerra' ||
+  u.id === 'usr_emp_sales_01' ||
+  u.id === 'usr_dh_sls' ||
+  u.id === 'usr_sup_sales_01' ||
+  u.id === 'usr_dh_pohr' ||
+  u.id === 'usr_pod_malene' ||
+  u.id === '00000000-0000-4000-8000-000000000018' ||
+  u.employeeNumber === 'SUP-SLS-01' ||
+  u.employeeNumber === 'DH-POHR-01' ||
+  u.employeeNumber === 'POD-01' ||
+  u.employeeNumber === 'DISABLED_MALENE' ||
+  u.employeeNumber === 'E1503_SEED_ARCHIVED' ||
+  u.id === 'e1503000-0000-4000-8000-000000000000' ||
+  (u.name && u.name.toLowerCase().includes('malene') && u.id !== 'usr_e1527') ||
+  (u.email && u.email.toLowerCase().includes('malenepellazo')) ||
+  (u.email && u.email.toLowerCase().trim() === 'supervisor.sales@hdiadventures.com') ||
+  (u.email && u.email.toLowerCase().trim() === 'pohr.head@hdiadventures.com') ||
+  (u.email && u.email.toLowerCase().trim() === 'malenepellazo@hdiholdings.com');
+
+const normalizeEmpNumKey = (n?: string) => (n || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase().trim();
+
 export const getStoredUsers = (): User[] => {
+  const resultsMap = new Map<string, User>();
+
+  // 1. Seed master employees by canonical ID
+  for (const emp of MASTER_EMPLOYEES) {
+    if (emp && emp.id && !isExcludedUser(emp)) {
+      resultsMap.set(emp.id, { ...emp });
+    }
+  }
+
+  // 2. Overlay any updated stored users from localStorage
   const data = localStorage.getItem(USERS_KEY);
   if (data) {
     try {
-      const users: User[] = JSON.parse(data);
-      if (users && users.length > 0) {
-        return users.filter(u => u.name !== 'Maritess Bacle' && u.name !== 'Grazie Esguerra' && u.id !== 'usr_emp_sales_01' && u.id !== 'usr_dh_sls');
+      const storedList: User[] = JSON.parse(data);
+      if (Array.isArray(storedList)) {
+        for (const u of storedList) {
+          if (!u || isExcludedUser(u)) continue;
+
+          let matchKey: string | null = null;
+          for (const [key, existing] of resultsMap.entries()) {
+            const matchNum = u.employeeNumber && existing.employeeNumber && 
+              (u.employeeNumber.toLowerCase().trim() === existing.employeeNumber.toLowerCase().trim() ||
+               (normalizeEmpNumKey(u.employeeNumber) && normalizeEmpNumKey(u.employeeNumber) === normalizeEmpNumKey(existing.employeeNumber)));
+            const matchId = u.id && (u.id === existing.id || u.id.toLowerCase() === existing.id.toLowerCase());
+            const matchEmail = u.email && existing.email && 
+              u.email.toLowerCase().trim() === existing.email.toLowerCase().trim();
+            const matchUsername = u.username && existing.username && 
+              u.username.toLowerCase().trim() === existing.username.toLowerCase().trim();
+            const matchName = u.name && existing.name &&
+              u.name.toLowerCase().trim() === existing.name.toLowerCase().trim();
+
+            if (matchNum || matchId || matchEmail || matchUsername || matchName) {
+              matchKey = key;
+              break;
+            }
+          }
+
+          if (matchKey) {
+            const existing = resultsMap.get(matchKey)!;
+            resultsMap.set(matchKey, {
+              ...existing,
+              ...u,
+              requiresPasswordChange: u.requiresPasswordChange !== undefined ? u.requiresPasswordChange : (existing.requiresPasswordChange ?? false),
+              password: u.password || existing.password || '',
+              id: existing.id,
+              companyId: existing.companyId || u.companyId,
+              companyName: existing.companyName || u.companyName,
+              departmentId: existing.departmentId || u.departmentId,
+              departmentName: existing.departmentName || u.departmentName
+            });
+          } else if (u.id) {
+            resultsMap.set(u.id, u);
+          }
+        }
       }
     } catch {}
   }
-  return SEED_USERS.filter(u => u.name !== 'Maritess Bacle' && u.name !== 'Grazie Esguerra' && u.id !== 'usr_emp_sales_01' && u.id !== 'usr_dh_sls');
+
+  // 3. Deduplicate strictly by employeeNumber, email, and ID
+  const finalUsers: User[] = [];
+  const seenNumbers = new Set<string>();
+  const seenEmails = new Set<string>();
+  const seenIds = new Set<string>();
+
+  for (const u of resultsMap.values()) {
+    if (!u) continue;
+    const numKey = u.employeeNumber ? u.employeeNumber.toLowerCase().trim() : '';
+    const emailKey = u.email ? u.email.toLowerCase().trim() : '';
+    const idKey = (u.id || '').toLowerCase().trim();
+
+    if (numKey && seenNumbers.has(numKey)) continue;
+    if (emailKey && seenEmails.has(emailKey)) continue;
+    if (idKey && seenIds.has(idKey)) continue;
+
+    if (numKey) seenNumbers.add(numKey);
+    if (emailKey) seenEmails.add(emailKey);
+    if (idKey) seenIds.add(idKey);
+
+    finalUsers.push(u);
+  }
+
+  return finalUsers;
 };
 
 export const saveUsers = (users: User[]) => {
@@ -304,13 +211,17 @@ export const saveUsers = (users: User[]) => {
 };
 
 export const getStoredCurrentUser = (): User | null => {
-  const sessionData = sessionStorage.getItem(CURRENT_USER_KEY);
-  if (sessionData) {
-    try {
+  try {
+    const isSessionActive = sessionStorage.getItem('apes_session_active_v3') === 'true';
+    if (!isSessionActive) {
+      return null;
+    }
+    const sessionData = sessionStorage.getItem(CURRENT_USER_KEY);
+    if (sessionData) {
       const user: User = JSON.parse(sessionData);
       if (user && user.id) return user;
-    } catch {}
-  }
+    }
+  } catch {}
   return null;
 };
 
@@ -323,10 +234,40 @@ export const setCurrentUserStore = (user: User) => {
 export const clearCurrentUserStore = () => {
   try {
     sessionStorage.removeItem(CURRENT_USER_KEY);
+    sessionStorage.removeItem('apes_session_active_v3');
+    sessionStorage.removeItem('apes_active_tab_v3');
   } catch (e) {}
   try {
     localStorage.removeItem(CURRENT_USER_KEY);
+    localStorage.removeItem('apes_session_active_v3');
+    localStorage.removeItem('apes_active_tab_v3');
   } catch (e) {}
+};
+
+const OBSOLETE_DEPT_IDS = new Set([
+  'dept_sls', 'dept_acctg', 'dept_adm', 'dept_bmc', 'dept_fin_pres', 'dept_ga_world',
+  'dept_leg', 'dept_mktg', 'dept_ops', 'dept_hr', 'dept_creatives', 'dept_hdi',
+  'a0000000-0000-0000-0000-000000000010', 'a0000000-0000-0000-0000-000000000001',
+  'a0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000003',
+  'a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000005',
+  'a0000000-0000-0000-0000-000000000006', 'a0000000-0000-0000-0000-000000000007',
+  'a0000000-0000-0000-0000-000000000008', 'a0000000-0000-0000-0000-000000000009',
+  'a0000000-0000-0000-0000-000000000011'
+]);
+const OBSOLETE_DEPT_NAMES = new Set([
+  'creatives', 'marketing', 'ga & world', 'people operations (hr)',
+  'finance / office of the president', 'hdi adventures'
+]);
+const OBSOLETE_DEPT_CODES = new Set(['CRT', 'MKT', 'GAW', 'POHR', 'FOP']);
+
+export const isObsoleteDepartment = (d: Partial<Department>): boolean => {
+  if (!d) return true;
+  if (d.id && OBSOLETE_DEPT_IDS.has(d.id)) return true;
+  if (d.name && OBSOLETE_DEPT_NAMES.has(d.name.trim().toLowerCase())) return true;
+  if (d.code && OBSOLETE_DEPT_CODES.has(d.code.trim().toUpperCase())) return true;
+  // If an old department has no companyName or is just 'Adventures' and matches old generic codes without company suffix
+  if (!d.companyName && ['SLS', 'ACC', 'ADM', 'BMC', 'OPS', 'LGL'].includes((d.code || '').trim().toUpperCase())) return true;
+  return false;
 };
 
 export const getStoredDepartments = (): Department[] => {
@@ -334,13 +275,22 @@ export const getStoredDepartments = (): Department[] => {
   if (data) {
     try {
       const depts: Department[] = JSON.parse(data);
-      const filtered = depts.filter(d => d.name !== 'HDI Adventures' && d.id !== 'dept_hdi');
-      // Ensure key departments (Marketing, Operations) are always included
-      const hasMkt = filtered.some(d => d.code === 'MKT' || d.name === 'Marketing');
-      const hasOps = filtered.some(d => d.code === 'OPS' || d.name === 'Operations');
-      if (hasMkt && hasOps && filtered.length >= 10) {
-        return filtered;
+      // Filter out all obsolete legacy mock departments
+      const filtered = depts.filter(d => !isObsoleteDepartment(d));
+      // Start with our official 24 company departments
+      const merged = [...SEED_DEPARTMENTS];
+      for (const customDept of filtered) {
+        const exists = merged.some(s => 
+          s.id === customDept.id || 
+          (s.code === customDept.code && (s.companyName || '').toLowerCase() === (customDept.companyName || '').toLowerCase()) ||
+          (s.name.toLowerCase() === customDept.name.toLowerCase() && (s.companyName || '').toLowerCase() === (customDept.companyName || '').toLowerCase())
+        );
+        if (!exists && customDept.name && customDept.id) {
+          merged.push(customDept);
+        }
       }
+      localStorage.setItem(DEPARTMENTS_KEY, JSON.stringify(merged));
+      return merged;
     } catch {}
   }
   localStorage.setItem(DEPARTMENTS_KEY, JSON.stringify(SEED_DEPARTMENTS));
@@ -353,14 +303,35 @@ export const saveDepartments = (departments: Department[]) => {
 
 export const getStoredTemplates = (): EvaluationTemplate[] => {
   const data = localStorage.getItem(TEMPLATES_KEY);
+  let templates: EvaluationTemplate[] = [];
   if (data) {
     try {
       const parsed: EvaluationTemplate[] = JSON.parse(data);
-      if (parsed && parsed.length > 0) return parsed;
+      if (parsed && Array.isArray(parsed)) {
+        templates = parsed;
+      }
     } catch {}
   }
-  localStorage.setItem(TEMPLATES_KEY, JSON.stringify(SEED_TEMPLATES));
-  return SEED_TEMPLATES;
+
+  // Deduplicate strictly by unique ID
+  const deduped: EvaluationTemplate[] = [];
+  const seenIds = new Set<string>();
+
+  for (const t of templates) {
+    if (!t || !t.id) continue;
+    if (!seenIds.has(t.id)) {
+      seenIds.add(t.id);
+      deduped.push(t);
+    }
+  }
+
+  // Ensure at least one template exists if list is completely empty
+  if (deduped.length === 0) {
+    deduped.push(MASTER_SALES_EVALUATION_TEMPLATE);
+  }
+
+  localStorage.setItem(TEMPLATES_KEY, JSON.stringify(deduped));
+  return deduped;
 };
 
 export const saveTemplates = (templates: EvaluationTemplate[]) => {
@@ -632,13 +603,17 @@ export const archiveEvaluationTransaction = async (
   }
 };
 
-
 export const assignNewEvaluationToEmployee = async (
   employee: User,
   template: EvaluationTemplate,
   appraisalPeriod: string = 'January - December 2026',
-  assignedByName: string = 'People Operations (POD)'
+  assignedByName: string = 'People Operations (POD)',
+  deploymentTitle?: string
 ): Promise<Evaluation> => {
+  if (employee && employee.role === 'system_admin') {
+    throw new Error(`[Assign Evaluation] System Administrator accounts are administrative-only and cannot be assigned evaluation scorecards.`);
+  }
+
   // Resolve permanent Supabase UUID for the employee to ensure cross-device consistency
   let permanentEmpId = employee.id;
   let resolvedEmployee = employee;
@@ -647,7 +622,15 @@ export const assignNewEvaluationToEmployee = async (
       const sbUser = await findEmployeeInSupabase(employee.id) || await findEmployeeInSupabase(employee.email);
       if (sbUser && sbUser.id) {
         permanentEmpId = sbUser.id;
-        resolvedEmployee = { ...employee, id: sbUser.id, email: sbUser.email || employee.email, name: sbUser.name || employee.name, employeeNumber: sbUser.employeeNumber || employee.employeeNumber };
+        resolvedEmployee = {
+          ...employee,
+          id: sbUser.id,
+          email: sbUser.email || employee.email,
+          name: sbUser.name || employee.name,
+          employeeNumber: sbUser.employeeNumber || employee.employeeNumber,
+          departmentName: sbUser.departmentName || employee.departmentName || template.departmentName,
+          departmentId: sbUser.departmentId || employee.departmentId || template.departmentId
+        };
       } else {
         const provisionResult = await saveEmployeeToSupabaseDetailed(employee);
         if (provisionResult.success && provisionResult.id) {
@@ -673,33 +656,52 @@ export const assignNewEvaluationToEmployee = async (
   const isDeptHeadTrack = employee.isDepartmentHead || employee.role === 'dept_head';
   const workflowType = isDeptHeadTrack ? ('WORKFLOW_DEPT_HEAD' as const) : ('WORKFLOW_REGULAR' as const);
 
-  const activeTemplate = (template && template.kraCategories && template.kraCategories.length > 0)
+  const activeTemplate = (template && Array.isArray(template.kraCategories) && template.kraCategories.length > 0)
     ? template
     : MASTER_SALES_EVALUATION_TEMPLATE;
 
+  const defaultStandards: { rating: 1 | 2 | 3 | 4; label: string; description: string }[] = [
+    { rating: 4, label: '4 - Exceeds', description: 'Exceeds target performance' },
+    { rating: 3, label: '3 - Meets', description: 'Meets expected target' },
+    { rating: 2, label: '2 - Barely Meets', description: 'Barely meets minimum target' },
+    { rating: 1, label: '1 - Did Not Meet', description: 'Did not meet target performance' }
+  ];
+
   const kpiRatings = activeTemplate.kraCategories.flatMap((kra) =>
-    kra.kpis.map((kpi) => ({
+    (kra.kpis || []).map((kpi) => ({
       kpiId: kpi.id,
       kraId: kra.id,
       kraName: kra.name,
       name: kpi.name,
-      weightPercent: kpi.weightPercent,
+      weightPercent: Number(kpi.weightPercent || 0),
       selfRating: 0,
       supervisorRating: 0,
       presidentRating: 0,
       weightedScore: 0,
       comments: '',
-      standards: kpi.standards,
-      evidenceRequired: kpi.evidenceRequired,
+      standards: Array.isArray(kpi.standards) && kpi.standards.length > 0 ? kpi.standards : defaultStandards,
+      evidenceRequired: Boolean(kpi.evidenceRequired),
     }))
   );
 
-  const defaultCoreValues = [
-    { coreValueId: 'cv_integrity', name: 'Integrity & Ethics', description: 'Upholds highest standards of honesty, fairness, and business ethics.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
-    { coreValueId: 'cv_excellence', name: 'Excellence & Performance', description: 'Consistently delivers top-tier results and strives for continuous improvement.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
-    { coreValueId: 'cv_teamwork', name: 'Teamwork & Collaboration', description: 'Fosters positive collaboration across departments and supports team goals.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
-    { coreValueId: 'cv_accountability', name: 'Accountability & Ownership', description: 'Takes full ownership of duties, commitments, and professional conduct.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' }
-  ];
+  const defaultCoreValues = (activeTemplate.coreValues && activeTemplate.coreValues.length > 0)
+    ? activeTemplate.coreValues.map((cv) => ({
+        coreValueId: cv.id,
+        name: cv.name,
+        description: cv.description || '',
+        podRating: 0,
+        peerRating: 0,
+        isRating: 0,
+        avgRating: 0,
+        weightedScore: 0,
+        comments: ''
+      }))
+    : [
+        { coreValueId: 'cv_integrity', name: 'Integrity & Ethics', description: 'Upholds highest standards of honesty, fairness, and business ethics.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
+        { coreValueId: 'cv_excellence', name: 'Excellence & Performance', description: 'Consistently delivers top-tier results and strives for continuous improvement.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
+        { coreValueId: 'cv_teamwork', name: 'Teamwork & Collaboration', description: 'Fosters positive collaboration across departments and supports team goals.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
+        { coreValueId: 'cv_accountability', name: 'Accountability & Ownership', description: 'Takes full ownership of duties, commitments, and professional conduct.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' }
+      ];
 
   const nowIso = new Date().toISOString();
   const dateStr = nowIso.substring(0, 10);
@@ -745,13 +747,16 @@ export const assignNewEvaluationToEmployee = async (
   const newEval: Evaluation = {
     id: generateUuid(),
     cycleId: 'cycle_2026_annual',
+    title: deploymentTitle || `${template.title || 'Performance Evaluation'} (${appraisalPeriod})`,
     templateId: template.id,
+    templateTitle: template.title,
     workflowType,
     employeeId: permanentEmpId,
     userId: permanentEmpId,
     employeeName: resolvedEmployee.name,
     employeeEmail: resolvedEmployee.email,
     departmentName: resolvedEmployee.departmentName || template.departmentName || 'General',
+    departmentId: resolvedEmployee.departmentId || template.departmentId,
     position: resolvedEmployee.position || 'Staff Specialist',
     isDepartmentHead: isDeptHeadTrack,
     appraisalPeriod,
@@ -803,28 +808,40 @@ export const createDraftEvaluationInMemory = (
     : MASTER_SALES_EVALUATION_TEMPLATE;
 
   const kpiRatings = activeTemplate.kraCategories.flatMap((kra) =>
-    kra.kpis.map((kpi) => ({
+    (kra.kpis || []).map((kpi) => ({
       kpiId: kpi.id,
       kraId: kra.id,
       kraName: kra.name,
       name: kpi.name,
-      weightPercent: kpi.weightPercent,
+      weightPercent: Number(kpi.weightPercent || 0),
       selfRating: 0,
       supervisorRating: 0,
       presidentRating: 0,
       weightedScore: 0,
       comments: '',
-      standards: kpi.standards,
-      evidenceRequired: kpi.evidenceRequired,
+      standards: Array.isArray(kpi.standards) && kpi.standards.length > 0
+        ? kpi.standards
+        : [
+            { rating: 4, label: '4 - Exceeds', description: 'Exceeds target performance' },
+            { rating: 3, label: '3 - Meets', description: 'Meets expected target' },
+            { rating: 2, label: '2 - Barely Meets', description: 'Barely meets minimum target' },
+            { rating: 1, label: '1 - Did Not Meet', description: 'Did not meet target performance' },
+          ],
+      evidenceRequired: Boolean(kpi.evidenceRequired),
     }))
   );
 
-  const defaultCoreValues = [
-    { coreValueId: 'cv_integrity', name: 'Integrity & Ethics', description: 'Upholds highest standards of honesty, fairness, and business ethics.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
-    { coreValueId: 'cv_excellence', name: 'Excellence & Performance', description: 'Consistently delivers top-tier results and strives for continuous improvement.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
-    { coreValueId: 'cv_teamwork', name: 'Teamwork & Collaboration', description: 'Fosters positive collaboration across departments and supports team goals.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' },
-    { coreValueId: 'cv_accountability', name: 'Accountability & Ownership', description: 'Takes full ownership of duties, commitments, and professional conduct.', podRating: 0, peerRating: 0, isRating: 0, avgRating: 0, weightedScore: 0, comments: '' }
-  ];
+  const coreValueRatings = (activeTemplate.coreValues || []).map((cv) => ({
+    coreValueId: cv.id,
+    name: cv.name,
+    description: cv.description || '',
+    podRating: 0,
+    peerRating: 0,
+    isRating: 0,
+    avgRating: 0,
+    weightedScore: 0,
+    comments: ''
+  }));
 
   const dateStr = new Date().toISOString().substring(0, 10);
 
@@ -850,7 +867,7 @@ export const createDraftEvaluationInMemory = (
     finalRating: 0,
     ratingClassification: 'Pending Evaluation',
     kpiRatings,
-    coreValueRatings: defaultCoreValues,
+    coreValueRatings,
     developmentPlan: { strengths: '', areasForImprovement: '', learningNeeds: [] },
     personnelAction: { actionType: 'no_action' },
     signatures: {},
@@ -991,6 +1008,137 @@ export const getStoredScorecardArchives = (): EvaluationScorecardArchive[] => {
   return [];
 };
 
+export const getStoredCalibrationRequests = (): CalibrationRequest[] => {
+  const data = localStorage.getItem(CALIBRATION_REQUESTS_KEY);
+  if (data) {
+    try {
+      const requests: CalibrationRequest[] = JSON.parse(data);
+      if (Array.isArray(requests)) return requests;
+    } catch {}
+  }
+  return [];
+};
+
+export const saveStoredCalibrationRequests = (requests: CalibrationRequest[]) => {
+  try {
+    localStorage.setItem(CALIBRATION_REQUESTS_KEY, JSON.stringify(requests));
+  } catch (e) {
+    console.warn('LocalStorage saveStoredCalibrationRequests quota warning:', e);
+  }
+};
+
+export const saveSingleCalibrationRequest = (request: CalibrationRequest) => {
+  const all = getStoredCalibrationRequests();
+  const index = all.findIndex(r => r.id === request.id);
+  let updatedList = [...all];
+  if (index >= 0) {
+    updatedList[index] = request;
+  } else {
+    updatedList.unshift(request);
+  }
+  saveStoredCalibrationRequests(updatedList);
+};
+
+export const deleteStoredCalibrationRequest = (id: string) => {
+  const all = getStoredCalibrationRequests();
+  saveStoredCalibrationRequests(all.filter(r => r.id !== id));
+};
+
+// ── DIRECT MESSAGES & CONCERNS ──────────────────────────────────────────────
+export const SEED_DIRECT_MESSAGES: DirectMessage[] = [
+  {
+    id: 'msg_welcome_pod',
+    senderId: 'usr_e1527',
+    senderName: 'Maria Elena Pellazo',
+    senderRole: 'pod',
+    senderAvatarUrl: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150&auto=format&fit=crop&q=80',
+    senderDepartment: 'Peoples Ops',
+    recipientId: 'all',
+    recipientName: 'All HDI Hive Users',
+    subject: 'Welcome to HDI Messenger & Concerns Desk',
+    message: 'Hello team! Welcome to the APES Direct Messenger. You can use this channel to submit inquiries, clarify KPI weights, discuss evaluation calibrations, or raise general performance concerns directly to any colleague, supervisor, or POD representative.',
+    isConcern: false,
+    category: 'General',
+    read: true,
+    createdAt: new Date(Date.now() - 3600000 * 24).toISOString(),
+  }
+];
+
+export const getStoredDirectMessages = (): DirectMessage[] => {
+  const data = localStorage.getItem(DIRECT_MESSAGES_KEY);
+  if (data) {
+    try {
+      const parsed: DirectMessage[] = JSON.parse(data);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        let hasFixes = false;
+        // Normalize any old duplicate 'usr_pod_malene' or 'usr_dh_pohr' records to canonical 'usr_e1527'
+        const normalized = parsed.map(msg => {
+          let updated = { ...msg };
+          if (updated.senderId === 'usr_pod_malene' || updated.senderId === 'usr_dh_pohr' || updated.senderName === 'Malene Pellazo') {
+            updated.senderId = 'usr_e1527';
+            updated.senderName = 'Maria Elena Pellazo';
+            updated.senderRole = 'pod';
+            updated.senderDepartment = 'Peoples Ops';
+            hasFixes = true;
+          }
+          if (updated.recipientId === 'usr_pod_malene' || updated.recipientId === 'usr_dh_pohr' || updated.recipientName === 'Malene Pellazo') {
+            updated.recipientId = 'usr_e1527';
+            updated.recipientName = 'Maria Elena Pellazo';
+            updated.recipientRole = 'pod';
+            updated.recipientDepartment = 'Peoples Ops';
+            hasFixes = true;
+          }
+          return updated;
+        });
+
+        if (hasFixes) {
+          saveStoredDirectMessages(normalized);
+        }
+        return normalized;
+      }
+    } catch {}
+  }
+  return SEED_DIRECT_MESSAGES;
+};
+
+export const saveStoredDirectMessages = (messages: DirectMessage[]) => {
+  try {
+    localStorage.setItem(DIRECT_MESSAGES_KEY, JSON.stringify(messages));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('apes_direct_messages_updated', { detail: messages }));
+    }
+  } catch (e) {
+    console.warn('LocalStorage saveStoredDirectMessages quota warning:', e);
+  }
+};
+
+export const sendDirectMessage = (message: DirectMessage) => {
+  const all = getStoredDirectMessages();
+  const updated = [message, ...all];
+  saveStoredDirectMessages(updated);
+};
+
+export const markDirectMessagesAsRead = (conversationPartnerId: string, currentUserId: string) => {
+  const all = getStoredDirectMessages();
+  let modified = false;
+  const updated = all.map(msg => {
+    // If message is from partner to me (or broadcast) and is unread, mark as read
+    if (
+      msg.senderId === conversationPartnerId &&
+      (msg.recipientId === currentUserId || msg.recipientId === 'all') &&
+      !msg.read
+    ) {
+      modified = true;
+      return { ...msg, read: true };
+    }
+    return msg;
+  });
+
+  if (modified) {
+    saveStoredDirectMessages(updated);
+  }
+};
+
 export const resetToDefaultSeedData = () => {
   localStorage.setItem(USERS_KEY, JSON.stringify(SEED_USERS));
   sessionStorage.setItem(CURRENT_USER_KEY, JSON.stringify(SEED_USERS[0]));
@@ -999,4 +1147,6 @@ export const resetToDefaultSeedData = () => {
   localStorage.setItem(CYCLES_KEY, JSON.stringify(SEED_CYCLES));
   localStorage.setItem(EVALUATIONS_KEY, JSON.stringify(SEED_EVALUATIONS));
   localStorage.setItem(AUDIT_LOGS_KEY, JSON.stringify([]));
+  localStorage.setItem(CALIBRATION_REQUESTS_KEY, JSON.stringify([]));
+  localStorage.setItem(DIRECT_MESSAGES_KEY, JSON.stringify(SEED_DIRECT_MESSAGES));
 };

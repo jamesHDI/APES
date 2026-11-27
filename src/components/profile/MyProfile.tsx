@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { User, EmploymentStatus } from '../../types';
 import { changeUserPassword } from '../../services/authService';
+import { verifyPassword } from '../../utils/crypto';
 import {
   Camera,
   Eye,
@@ -18,11 +19,19 @@ import {
   User as UserIcon,
   Users,
   UserCheck,
+  ZoomIn,
+  ZoomOut,
+  Sliders,
+  RotateCcw,
+  X,
 } from 'lucide-react';
+
+import { matchIds, matchNames } from '../../utils/supervisorMatching';
 
 interface MyProfileProps {
   currentUser: User;
-  onUpdateUser: (updatedUser: User) => void;
+  users?: User[];
+  onUpdateUser: (updatedUser: User) => Promise<{ success: boolean; error?: any } | void> | void;
 }
 
 const ROLE_LABELS: Record<string, string> = {
@@ -35,19 +44,26 @@ const ROLE_LABELS: Record<string, string> = {
   system_admin: 'System Administrator',
 };
 
-export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, onUpdateUser }) => {
+export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, users = [], onUpdateUser }) => {
   // Editable fields
   const [firstName, setFirstName] = useState(currentUser.firstName || '');
   const [lastName, setLastName] = useState(currentUser.lastName || '');
+  const [email, setEmail] = useState(currentUser.email || '');
   const [position, setPosition] = useState(currentUser.position || '');
   const [departmentName, setDepartmentName] = useState(currentUser.departmentName || '');
   const [employeeNumber, setEmployeeNumber] = useState(currentUser.employeeNumber || '');
   const [employmentStatus, setEmploymentStatus] = useState<EmploymentStatus>(currentUser.employmentStatus || 'Regular');
-  const [immediateSuperiorName, setImmediateSuperiorName] = useState(currentUser.immediateSuperiorName || '');
+  const [immediateSuperiorId, setImmediateSuperiorId] = useState(currentUser.immediateSuperiorId || currentUser.immediateSupervisorId || '');
+  const [immediateSuperiorName, setImmediateSuperiorName] = useState(currentUser.immediateSuperiorName || currentUser.immediateSupervisorName || '');
+  const [departmentHeadId, setDepartmentHeadId] = useState(currentUser.departmentHeadId || '');
   const [departmentHeadName, setDepartmentHeadName] = useState(currentUser.departmentHeadName || '');
   const [contactNumber, setContactNumber] = useState(currentUser.contactNumber || '');
-  const [personalEmail, setPersonalEmail] = useState(currentUser.personalEmail || '');
   const [avatarPreview, setAvatarPreview] = useState(currentUser.avatarUrl || '');
+
+  // Profile Picture Size Adjustment State
+  const [showAdjustModal, setShowAdjustModal] = useState<boolean>(false);
+  const [adjustImageSrc, setAdjustImageSrc] = useState<string>('');
+  const [zoomScale, setZoomScale] = useState<number>(100);
 
   // Password change fields
   const [currentPassword, setCurrentPassword] = useState('');
@@ -83,23 +99,98 @@ export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, onUpdateUser 
       activeUserIdRef.current = currentUser.id;
       setFirstName(currentUser.firstName || currentUser.name?.split(' ')[0] || '');
       setLastName(currentUser.lastName || currentUser.name?.split(' ').slice(1).join(' ') || '');
+      setEmail(currentUser.email || '');
       setPosition(currentUser.position || '');
       setDepartmentName(currentUser.departmentName || '');
       setEmployeeNumber(currentUser.employeeNumber || '');
       setEmploymentStatus(currentUser.employmentStatus || 'Regular');
-      setImmediateSuperiorName(currentUser.immediateSuperiorName || '');
+      setImmediateSuperiorId(currentUser.immediateSuperiorId || currentUser.immediateSupervisorId || '');
+      setImmediateSuperiorName(currentUser.immediateSuperiorName || currentUser.immediateSupervisorName || '');
+      setDepartmentHeadId(currentUser.departmentHeadId || '');
       setDepartmentHeadName(currentUser.departmentHeadName || '');
       setContactNumber(currentUser.contactNumber || '');
-      setPersonalEmail(currentUser.personalEmail || '');
       setAvatarPreview(currentUser.avatarUrl || '');
     }
   }, [currentUser.id]);
+
+  // List of active staff members sorted alphabetically by name
+  const staffList = React.useMemo(() => {
+    const base = users && users.length > 0 ? users : (currentUser ? [currentUser] : []);
+    const unique = new Map<string, User>();
+    base.forEach(u => {
+      if (u && u.id && u.name && u.isActive !== false) {
+        unique.set(u.id, u);
+      }
+    });
+    if (currentUser && currentUser.id && currentUser.name && !unique.has(currentUser.id)) {
+      unique.set(currentUser.id, currentUser);
+    }
+    return Array.from(unique.values()).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }, [users, currentUser]);
+
+  // Resolves the select value matching immediate superior
+  const selectedSuperiorValue = React.useMemo(() => {
+    if (immediateSuperiorId) {
+      const match = staffList.find(u => matchIds(u.id, immediateSuperiorId) || (u.employeeNumber && matchIds(u.employeeNumber, immediateSuperiorId)));
+      if (match) return match.id;
+    }
+    if (immediateSuperiorName) {
+      const match = staffList.find(u => matchNames(u.name, immediateSuperiorName));
+      if (match) return match.id;
+    }
+    return immediateSuperiorId || '';
+  }, [immediateSuperiorId, immediateSuperiorName, staffList]);
+
+  // Resolves the select value matching department head
+  const selectedDeptHeadValue = React.useMemo(() => {
+    if (departmentHeadId) {
+      const match = staffList.find(u => matchIds(u.id, departmentHeadId) || (u.employeeNumber && matchIds(u.employeeNumber, departmentHeadId)));
+      if (match) return match.id;
+    }
+    if (departmentHeadName) {
+      const match = staffList.find(u => matchNames(u.name, departmentHeadName));
+      if (match) return match.id;
+    }
+    return departmentHeadId || '';
+  }, [departmentHeadId, departmentHeadName, staffList]);
+
+  const handleImmediateSuperiorChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const val = e.target.value;
+    if (!val) {
+      setImmediateSuperiorId('');
+      setImmediateSuperiorName('');
+      return;
+    }
+    const found = staffList.find(u => u.id === val);
+    if (found) {
+      setImmediateSuperiorId(found.id);
+      setImmediateSuperiorName(found.name || '');
+    } else {
+      setImmediateSuperiorId(val);
+    }
+  };
+
+  const handleDepartmentHeadChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const val = e.target.value;
+    if (!val) {
+      setDepartmentHeadId('');
+      setDepartmentHeadName('');
+      return;
+    }
+    const found = staffList.find(u => u.id === val);
+    if (found) {
+      setDepartmentHeadId(found.id);
+      setDepartmentHeadName(found.name || '');
+    } else {
+      setDepartmentHeadId(val);
+    }
+  };
 
   React.useEffect(() => {
     console.log(`[Avatar Source] avatarPreview changed to: ${avatarPreview ? avatarPreview.substring(0, 40) + '...' : '(empty)'}`);
   }, [avatarPreview]);
 
-  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
@@ -107,108 +198,125 @@ export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, onUpdateUser 
       return;
     }
 
-    console.log(`[Avatar Source] Step 1: User selected image "${file.name}" (${file.size} bytes). Processing preview...`);
-
-    let finalAvatarUrl: string | null = null;
-
-    // Try cloud storage bucket upload first
-    try {
-      const { uploadAvatarToSupabase } = await import('../../services/supabaseService');
-      const publicUrl = await uploadAvatarToSupabase(file, currentUser.id);
-      if (publicUrl) {
-        console.log(`[Avatar Source] Step 2: Cloud storage upload SUCCESS. Public URL: ${publicUrl}`);
-        finalAvatarUrl = publicUrl;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const rawDataUrl = ev.target?.result as string;
+      if (rawDataUrl) {
+        setAdjustImageSrc(rawDataUrl);
+        setZoomScale(100);
+        setShowAdjustModal(true);
       }
-    } catch (err) {
-      console.warn('[Avatar Source] Storage upload note, falling back to data URL:', err);
-    }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
-    if (!finalAvatarUrl) {
-      // Compressed image data URL fallback
-      finalAvatarUrl = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          const rawDataUrl = ev.target?.result as string;
-          const img = new Image();
-          img.onload = () => {
-            const canvas = document.createElement('canvas');
-            const MAX_DIM = 250;
-            let width = img.width;
-            let height = img.height;
+  const applyResizedAvatar = async () => {
+    if (!adjustImageSrc) return;
 
-            if (width > height) {
-              if (width > MAX_DIM) {
-                height = Math.round((height * MAX_DIM) / width);
-                width = MAX_DIM;
-              }
-            } else {
-              if (height > MAX_DIM) {
-                width = Math.round((width * MAX_DIM) / height);
-                height = MAX_DIM;
-              }
-            }
+    const finalAvatarUrl = await new Promise<string>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const CANVAS_SIZE = 300;
+        canvas.width = CANVAS_SIZE;
+        canvas.height = CANVAS_SIZE;
+        const ctx = canvas.getContext('2d');
 
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-              ctx.drawImage(img, 0, 0, width, height);
-              resolve(canvas.toDataURL('image/jpeg', 0.82));
-            } else {
-              resolve(rawDataUrl);
-            }
-          };
-          img.onerror = () => resolve(rawDataUrl);
-          img.src = rawDataUrl;
-        };
-        reader.readAsDataURL(file);
-      });
-    }
+        if (!ctx) {
+          resolve(adjustImageSrc);
+          return;
+        }
 
-    console.log(`[Avatar Source] Step 3: Avatar URL ready: ${finalAvatarUrl.substring(0, 40)}... Setting preview and auto-saving to DB...`);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+        // Match the CSS preview exactly:
+        // Step 1 — compute object-cover base scale so the image fills the canvas
+        const coverScale = Math.max(CANVAS_SIZE / img.width, CANVAS_SIZE / img.height);
+        // Step 2 — apply user zoom on top of the cover scale
+        const finalScale = coverScale * (zoomScale / 100);
+        const drawWidth = img.width * finalScale;
+        const drawHeight = img.height * finalScale;
+        // Center the drawn image on the canvas
+        const x = (CANVAS_SIZE - drawWidth) / 2;
+        const y = (CANVAS_SIZE - drawHeight) / 2;
+
+        ctx.drawImage(img, x, y, drawWidth, drawHeight);
+        resolve(canvas.toDataURL('image/jpeg', 0.90));
+      };
+      img.onerror = () => resolve(adjustImageSrc);
+      img.src = adjustImageSrc;
+    });
+
     setAvatarPreview(finalAvatarUrl);
+    setShowAdjustModal(false);
 
-    // Auto-save updated avatar directly to Supabase DB & user state
     const autoSavedUser: User = {
       ...currentUser,
       avatarUrl: finalAvatarUrl
     };
     onUpdateUser(autoSavedUser);
-    showProfileFeedback('success', 'Profile picture updated and saved to database successfully!');
+    showProfileFeedback('success', 'Profile picture updated and saved successfully!');
   };
 
-  const handleSaveProfile = () => {
+  const handleSaveProfile = async () => {
     if (!firstName.trim() || !lastName.trim()) {
       showProfileFeedback('error', 'First name and last name are required.');
       return;
     }
+    if (!email.trim() || !email.includes('@')) {
+      showProfileFeedback('error', 'A valid email address is required.');
+      return;
+    }
     setIsSaving(true);
+
+    const finalSuperiorId = immediateSuperiorId || selectedSuperiorValue || undefined;
+    const finalDeptHeadId = departmentHeadId || selectedDeptHeadValue || undefined;
 
     const updatedUser: User = {
       ...currentUser,
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       name: `${firstName.trim()} ${lastName.trim()}`,
+      email: email.trim().toLowerCase(),
       position: position.trim(),
       departmentName: departmentName.trim(),
       employeeNumber: employeeNumber.trim(),
       employmentStatus: employmentStatus as EmploymentStatus,
+      immediateSuperiorId: finalSuperiorId ? finalSuperiorId.trim() : undefined,
       immediateSuperiorName: immediateSuperiorName.trim(),
+      immediateSupervisorId: finalSuperiorId ? finalSuperiorId.trim() : undefined,
+      immediateSupervisorName: immediateSuperiorName.trim(),
+      departmentHeadId: finalDeptHeadId ? finalDeptHeadId.trim() : undefined,
       departmentHeadName: departmentHeadName.trim(),
+      isDepartmentHead: (finalDeptHeadId && finalDeptHeadId === currentUser.id) ? true : currentUser.isDepartmentHead,
       contactNumber: contactNumber.trim(),
-      personalEmail: personalEmail.trim(),
       avatarUrl: avatarPreview || currentUser.avatarUrl,
     };
 
-    onUpdateUser(updatedUser);
-    setIsSaving(false);
-    showProfileFeedback('success', 'Profile and Employment Information updated successfully!');
+    try {
+      const result = await onUpdateUser(updatedUser);
+      if (result && result.success === false) {
+        showProfileFeedback('error', result.error?.message || 'Failed to update profile in database.');
+      } else {
+        showProfileFeedback('success', 'Profile and account email updated successfully in database!');
+      }
+    } catch (err: any) {
+      showProfileFeedback('error', err?.message || 'Failed to update profile in database.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleChangePassword = async () => {
-    if (currentUser.password && currentPassword !== currentUser.password) {
-      showPasswordFeedback('error', 'Current password is incorrect.');
-      return;
+    if (currentUser.password) {
+      const isCurrentValid = await verifyPassword(currentPassword, currentUser.password);
+      if (!isCurrentValid) {
+        showPasswordFeedback('error', 'Current password is incorrect.');
+        return;
+      }
     }
     if (newPassword.length < 6) {
       showPasswordFeedback('error', 'New password must be at least 6 characters.');
@@ -225,10 +333,10 @@ export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, onUpdateUser 
       setNewPassword('');
       setConfirmPassword('');
       const updatedUser: User = { ...currentUser, password: newPassword, requiresPasswordChange: false };
-      onUpdateUser(updatedUser);
-      showPasswordFeedback('success', 'Password updated successfully!');
+      await onUpdateUser(updatedUser);
+      showPasswordFeedback('success', 'Password updated successfully in database!');
     } else {
-      showPasswordFeedback('error', 'Failed to update password. Please try again.');
+      showPasswordFeedback('error', 'Failed to update password in database. Please try again.');
     }
   };
 
@@ -256,7 +364,8 @@ export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, onUpdateUser 
         {/* Left Column: Profile Card */}
         <div className="lg:col-span-4 space-y-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 rounded-[18px] p-6 shadow-xl shadow-slate-200/40 dark:shadow-none transition-all duration-300 hover:-translate-y-0.5 relative overflow-hidden flex flex-col items-center text-center">
-            <div className="relative mb-3 mt-1">
+            <div className="relative mb-1 mt-1">
+              {/* Avatar — clean, no icons overlaid */}
               <div className="w-28 h-28 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800 ring-4 ring-white dark:ring-slate-800 shadow-md flex items-center justify-center">
                 {avatarPreview ? (
                   <img
@@ -271,16 +380,34 @@ export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, onUpdateUser 
                   </span>
                 )}
               </div>
+              {/* Camera upload button — bottom-right only */}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#F28C28] hover:bg-[#E96B1A] text-white flex items-center justify-center shadow-md transition-all active:scale-95 cursor-pointer"
-                title="Change photo"
+                title="Upload new photo"
               >
                 <Camera className="w-4 h-4" />
               </button>
               <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarChange} />
             </div>
+
+            {/* Adjust size link — below avatar, never overlaid on image */}
+            {avatarPreview && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAdjustImageSrc(avatarPreview);
+                  setZoomScale(100);
+                  setShowAdjustModal(true);
+                }}
+                className="text-[10px] font-semibold text-[#E96B1A] hover:underline cursor-pointer mb-2 flex items-center gap-1"
+                title="Adjust picture size & zoom"
+              >
+                <Sliders className="w-3 h-3" />
+                Adjust size
+              </button>
+            )}
 
             {/* Hide top 2 text lines if redundant System Administrator or matching role title */}
             {!(
@@ -295,10 +422,10 @@ export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, onUpdateUser 
               </>
             )}
 
-            {/* Larger Orange Role Badge */}
+            {/* Larger Orange Position / Role Badge */}
             <div className="mt-3">
               <span className="px-5 py-2 rounded-full text-sm font-black bg-[#FFF4EA] dark:bg-brand-950/80 text-[#E96B1A] dark:text-brand-300 border border-[#F28C28]/40 dark:border-brand-700/80 shadow-md inline-flex items-center gap-1.5">
-                {ROLE_LABELS[currentUser.role] || currentUser.role}
+                {position || ROLE_LABELS[currentUser.role] || currentUser.role}
               </span>
             </div>
 
@@ -322,7 +449,7 @@ export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, onUpdateUser 
               <div className="flex items-center justify-between py-1">
                 <span className="text-slate-500 dark:text-slate-400 font-medium flex items-center gap-2">
                   <Calendar className="w-4 h-4 text-[#F28C28] shrink-0" />
-                  Date Hired
+                  Date Access
                 </span>
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
                   {currentUser.dateHired ? new Date(currentUser.dateHired).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '—'}
@@ -414,30 +541,68 @@ export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, onUpdateUser 
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Immediate Superior
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
+                  <span>Immediate Superior</span>
+                  {immediateSuperiorName && (
+                    <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">Assigned</span>
+                  )}
                 </label>
-                <input
-                  type="text"
-                  value={immediateSuperiorName}
-                  onChange={e => setImmediateSuperiorName(e.target.value)}
-                  placeholder="e.g. President & CEO"
-                  className="w-full h-10 px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#F28C28] focus:ring-4 focus:ring-[#F28C28]/12 transition-all"
-                />
+                <select
+                  value={selectedSuperiorValue}
+                  onChange={handleImmediateSuperiorChange}
+                  className="w-full h-10 px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#F28C28] focus:ring-4 focus:ring-[#F28C28]/12 transition-all cursor-pointer"
+                >
+                  <option value="">— Select Immediate Superior —</option>
+                  {immediateSuperiorName && !staffList.some(u => u.id === selectedSuperiorValue || (u.name && u.name.trim().toLowerCase() === immediateSuperiorName.trim().toLowerCase())) && (
+                    <option value={selectedSuperiorValue || immediateSuperiorName}>
+                      {immediateSuperiorName} (Current)
+                    </option>
+                  )}
+                  {staffList.map(u => (
+                    <option key={u.id} value={u.id}>
+                      {u.name}{u.id === currentUser.id ? ' (Self)' : ''}{u.position ? ` — ${u.position}` : ''}{u.departmentName ? ` [${u.departmentName}]` : ''}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Department Head
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
+                  <span>Department Head</span>
+                  {departmentHeadName && (
+                    <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">Assigned</span>
+                  )}
                 </label>
-                <input
-                  type="text"
-                  value={departmentHeadName}
-                  onChange={e => setDepartmentHeadName(e.target.value)}
-                  placeholder="e.g. Self / Department Head"
-                  className="w-full h-10 px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#F28C28] focus:ring-4 focus:ring-[#F28C28]/12 transition-all"
-                />
+                <select
+                  value={selectedDeptHeadValue}
+                  onChange={handleDepartmentHeadChange}
+                  className="w-full h-10 px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#F28C28] focus:ring-4 focus:ring-[#F28C28]/12 transition-all cursor-pointer"
+                >
+                  <option value="">— Select Department Head —</option>
+                  {departmentHeadName && !staffList.some(u => u.id === selectedDeptHeadValue || (u.name && u.name.trim().toLowerCase() === departmentHeadName.trim().toLowerCase())) && (
+                    <option value={selectedDeptHeadValue || departmentHeadName}>
+                      {departmentHeadName} (Current)
+                    </option>
+                  )}
+                  {staffList.map(u => (
+                    <option key={u.id} value={u.id}>
+                      {u.name}{u.id === currentUser.id ? ' (Self / Department Head)' : ''}{u.position ? ` — ${u.position}` : ''}{u.departmentName ? ` [${u.departmentName}]` : ''}
+                    </option>
+                  ))}
+                </select>
               </div>
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={handleSaveProfile}
+                disabled={isSaving}
+                className="h-9 px-4 rounded-xl font-bold text-xs bg-gradient-to-r from-[#F28C28] to-[#E96B1A] hover:from-[#E96B1A] hover:to-[#D85A09] text-white shadow-sm hover:-translate-y-0.5 active:translate-y-0 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{isSaving ? 'Saving...' : 'Save Employment Info'}</span>
+              </button>
             </div>
           </div>
 
@@ -503,16 +668,19 @@ export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, onUpdateUser 
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Personal Email
+                  Account Email <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="email"
-                  value={personalEmail}
-                  onChange={e => setPersonalEmail(e.target.value)}
-                  placeholder="personal@email.com"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  placeholder="employee@hdiadventures.com"
                   className="w-full h-10 px-3.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#F28C28] focus:ring-4 focus:ring-[#F28C28]/12 transition-all"
-                 />
-               </div>
+                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Official login email address used for signing in and notifications.
+                </p>
+              </div>
              </div>
 
              <div className="flex justify-end pt-2">
@@ -630,6 +798,120 @@ export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, onUpdateUser 
           </div>
         </div>
       </div>
+
+      {/* Adjust Profile Picture Size Modal */}
+      {showAdjustModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5 border border-slate-200 dark:border-slate-800 text-center">
+            
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="font-extrabold text-slate-900 dark:text-white text-base tracking-tight">
+                Adjust Profile Picture Size
+              </h3>
+              <button
+                onClick={() => setShowAdjustModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-500">
+              Drag the slider to zoom in or zoom out to adjust your profile picture size and fit.
+            </p>
+
+            {/* Live Circular Preview Frame
+                Uses object-cover (fills circle) + CSS scale to match the canvas output exactly */}
+            <div className="relative w-44 h-44 mx-auto rounded-full overflow-hidden border-4 border-[#F28C28] shadow-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
+              {adjustImageSrc && (
+                <img
+                  src={adjustImageSrc}
+                  alt="Preview"
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    transform: `scale(${zoomScale / 100})`,
+                    transformOrigin: 'center center',
+                    transition: 'transform 75ms',
+                  }}
+                />
+              )}
+            </div>
+
+            {/* Zoom Controls Slider */}
+            <div className="space-y-3 px-4 pt-2">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
+                <span className="flex items-center gap-1">
+                  <ZoomOut className="w-4 h-4 text-slate-400" />
+                  Smaller
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-[#FFF4EA] text-[#E96B1A] font-extrabold text-xs border border-[#F28C28]/30">
+                  {zoomScale}% Zoom
+                </span>
+                <span className="flex items-center gap-1">
+                  <ZoomIn className="w-4 h-4 text-slate-400" />
+                  Larger
+                </span>
+              </div>
+
+              <input
+                type="range"
+                min="50"
+                max="200"
+                step="5"
+                value={zoomScale}
+                onChange={(e) => setZoomScale(Number(e.target.value))}
+                className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-[#F28C28]"
+              />
+
+              <div className="flex justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setZoomScale(Math.max(50, zoomScale - 10))}
+                  className="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-200"
+                >
+                  - 10%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomScale(100)}
+                  className="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-200 flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3 h-3" /> Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomScale(Math.min(200, zoomScale + 10))}
+                  className="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-200"
+                >
+                  + 10%
+                </button>
+              </div>
+            </div>
+
+            {/* Action Footer */}
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setShowAdjustModal(false)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={applyResizedAvatar}
+                className="px-5 py-2 rounded-xl bg-[#F28C28] hover:bg-[#E96B1A] text-white text-xs font-bold shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Apply & Save Picture</span>
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
     </div>
   );
 };

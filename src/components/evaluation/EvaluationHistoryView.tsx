@@ -107,6 +107,67 @@ export const EvaluationHistoryView: React.FC<EvaluationHistoryViewProps> = ({
     }
   };
 
+  const handleDownloadDirectPDF = async (historyId: string, archive?: EvaluationScorecardArchive) => {
+    if (archive && archive.pdfUrl) {
+      const a = document.createElement('a');
+      a.href = archive.pdfUrl;
+      a.download = archive.fileName || `scorecard-${archive.employeeName.replace(/\s+/g, '-')}-${archive.appraisalPeriod}.pdf`;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return;
+    }
+
+    if (onViewPrintable) {
+      onViewPrintable(historyId);
+      setTimeout(async () => {
+        const page1Elem = document.getElementById('scorecard-page-1');
+        const page2Elem = document.getElementById('scorecard-page-2');
+
+        if (page1Elem && page2Elem) {
+          try {
+            const html2canvas = (await import('html2canvas')).default;
+            const { jsPDF } = await import('jspdf');
+
+            const pdf = new jsPDF('p', 'mm', 'a4');
+            const pdfWidth = pdf.internal.pageSize.getWidth();
+            const pdfHeight = pdf.internal.pageSize.getHeight();
+
+            const canvas1 = await html2canvas(page1Elem, {
+              scale: 2,
+              useCORS: true,
+              logging: false,
+              backgroundColor: '#ffffff',
+            });
+            const imgData1 = canvas1.toDataURL('image/jpeg', 0.95);
+            const imgHeight1 = (canvas1.height * pdfWidth) / canvas1.width;
+            pdf.addImage(imgData1, 'JPEG', 0, 0, pdfWidth, Math.min(imgHeight1, pdfHeight));
+
+            pdf.addPage();
+            const canvas2 = await html2canvas(page2Elem, {
+              scale: 2,
+              useCORS: true,
+              logging: false,
+              backgroundColor: '#ffffff',
+            });
+            const imgData2 = canvas2.toDataURL('image/jpeg', 0.95);
+            const imgHeight2 = (canvas2.height * pdfWidth) / canvas2.width;
+            pdf.addImage(imgData2, 'JPEG', 0, 0, pdfWidth, Math.min(imgHeight2, pdfHeight));
+
+            const targetRec = historyRecords.find(r => r.evaluationId === historyId);
+            const safeName = (targetRec?.employeeName || 'Employee').replace(/[^a-zA-Z0-9_-]/g, '_');
+            const safePeriod = (targetRec?.appraisalPeriod || 'Scorecard').replace(/[^a-zA-Z0-9_-]/g, '_');
+            pdf.save(`APES_Scorecard_${safeName}_${safePeriod}.pdf`);
+          } catch (err) {
+            console.error('Direct PDF export error:', err);
+          }
+        }
+      }, 400);
+    }
+  };
+
   const viewingArchive = viewingArchiveId ? scorecardArchives.find(a => a.id === viewingArchiveId) : null;
 
     if (viewingArchive) {
@@ -248,7 +309,89 @@ export const EvaluationHistoryView: React.FC<EvaluationHistoryViewProps> = ({
           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Immutable Records</span>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile History Card Feed (< md) */}
+        <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800 p-3 space-y-3">
+          {filteredHistory.length === 0 ? (
+            <div className="py-10 text-center text-slate-400 text-xs">
+              No evaluation history records found.
+            </div>
+          ) : (
+            filteredHistory.map((h) => {
+              const archive = getArchiveForHistory(h.evaluationId);
+              return (
+                <div key={h.id} className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h4 className="font-bold text-slate-900 dark:text-white text-sm leading-snug">
+                        {h.employeeName}
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                        {h.position} · <span className="text-[#E96B1A] font-bold">{h.departmentName}</span>
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {h.appraisalPeriod}
+                      </p>
+                    </div>
+                    <StatusBadge status={h.status} />
+                  </div>
+
+                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">Final Score</span>
+                      <div className="flex items-baseline gap-1">
+                        <span className="font-black text-hdi-red text-base">
+                          {h.finalRating > 0 ? h.finalRating.toFixed(2) : (h.eligibilityScore || 0).toFixed(2)}
+                        </span>
+                        <span className="text-[10px] text-slate-400">/ 4.00</span>
+                      </div>
+                      <span className="text-[10px] font-bold text-slate-500">{h.ratingClassification}</span>
+                    </div>
+
+                    <div className="text-right">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">Stage</span>
+                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                        {getWorkflowLabel(h.workflowStage)}
+                      </p>
+                      <p className="text-[10px] text-slate-400">{new Date(h.createdAt).toLocaleDateString()}</p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onOpenEvaluation(h.evaluationId)}
+                      className="py-2 px-2 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1 transition-colors"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-brand-500" />
+                      <span>View</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadDirectPDF(h.evaluationId, archive)}
+                      className="py-2 px-2 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1 transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5 text-brand-500" />
+                      <span>PDF</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onViewPrintable ? onViewPrintable(h.evaluationId) : onOpenEvaluation(h.evaluationId)}
+                      className="py-2 px-2 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1 transition-colors"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-brand-500" />
+                      <span>Print</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table View (>= md) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 dark:bg-slate-800 text-[11px] font-extrabold uppercase text-slate-400 dark:text-slate-400 border-b border-slate-100 dark:border-slate-700">
@@ -313,33 +456,24 @@ export const EvaluationHistoryView: React.FC<EvaluationHistoryViewProps> = ({
                             <Eye className="w-3.5 h-3.5 text-brand-500" />
                             <span>View</span>
                           </button>
-                          {hasArchive && (
-                            <>
-                              <button
-                                onClick={() => handleViewArchive(h.evaluationId)}
-                                className="w-28 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm"
-                              >
-                                <FileText className="w-3.5 h-3.5 text-brand-500" />
-                                <span>Scorecard</span>
-                              </button>
-                              <button
-                                onClick={() => handleDownloadArchive(archive!)}
-                                className="w-28 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm"
-                              >
-                                <Download className="w-3.5 h-3.5 text-brand-500" />
-                                <span>Download</span>
-                              </button>
-                            </>
-                          )}
-                          {!hasArchive && (
-                            <button
-                              onClick={() => onViewPrintable ? onViewPrintable(h.evaluationId) : onOpenEvaluation(h.evaluationId)}
-                              className="w-28 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm"
-                            >
-                              <Printer className="w-3.5 h-3.5 text-brand-500" />
-                              <span>Print</span>
-                            </button>
-                          )}
+
+                          <button
+                            onClick={() => handleDownloadDirectPDF(h.evaluationId, archive)}
+                            className="w-28 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+                            title="Download Evaluation Record PDF file"
+                          >
+                            <Download className="w-3.5 h-3.5 text-brand-500" />
+                            <span>Download</span>
+                          </button>
+
+                          <button
+                            onClick={() => onViewPrintable ? onViewPrintable(h.evaluationId) : onOpenEvaluation(h.evaluationId)}
+                            className="w-28 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+                            title="Print Evaluation Scorecard"
+                          >
+                            <Printer className="w-3.5 h-3.5 text-brand-500" />
+                            <span>Print</span>
+                          </button>
                         </div>
                       </td>
                     </tr>

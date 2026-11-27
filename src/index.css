@@ -8,11 +8,21 @@
   html {
     font-size: 16px;
     font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
   }
   body {
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    touch-action: manipulation;
+    overscroll-behavior-y: none;
+  }
+  /* Prevent iOS automatic zoom on form input focus while preserving desktop aesthetics */
+  @media (max-width: 640px) {
+    input, select, textarea {
+      font-size: 16px !important;
+    }
   }
 }
 
@@ -149,10 +159,6 @@
   ============================================= */
   .hero-card {
     @apply relative overflow-hidden bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-[0_8px_24px_rgba(15,23,42,0.06)] p-6;
-  }
-  .hero-card::before {
-    content: '';
-    @apply absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-[#F28C28] to-[#E96B1A] rounded-l-2xl;
   }
 
   /* =============================================
@@ -306,74 +312,136 @@
 }
 
 /* =============================================
-   PRINT STYLES
+   PRINT STYLES — Official Scorecard only.
+   Works for both:
+     1. Full-page print shell (#apes-print-shell)
+     2. TemplateBuilder preview modal (PrintableScorecard inside overflow:hidden)
+   Must NOT affect any normal APES screen UI.
 ============================================= */
 @media print {
   @page {
-    margin: 1cm;
+    size: A4 portrait;
+    margin: 8mm;
   }
 
-  body {
-    background-color: white !important;
-    color: black !important;
-  }
-  .no-print {
-    display: none !important;
-  }
-  .print-only {
-    display: block !important;
-  }
-  .page-break {
-    page-break-after: always;
-    break-after: page;
+  /* ── 1. Exact color/background printing for all browsers ── */
+  html, body, *, *::before, *::after {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    color-adjust: exact !important;
   }
 
-  /* App shell must not constrain print height/overflow */
-  #app-container, #root, #app, main, .flex-1, aside, nav {
-    overflow: visible !important;
-    height: auto !important;
-    min-height: auto !important;
+  /* ── 2. Collapse body height: prevents invisible app shell from
+          generating extra blank pages ── */
+  html, body {
+    height: 0 !important;
+    min-height: 0 !important;
     max-height: none !important;
-  }
-
-  /* Remove outer page padding so scorecard controls its own print margins */
-  main > div {
+    overflow: visible !important;
+    background: #ffffff !important;
+    margin: 0 !important;
     padding: 0 !important;
-    max-width: none !important;
   }
 
-  /* Hide fixed decorative background elements */
-  .fixed.z-0 {
-    display: none !important;
+  /* ── 3. Hide EVERYTHING in the page ── */
+  body * {
+    visibility: hidden !important;
   }
 
-  /* Scorecard print sizing */
-  #printable-scorecard-content.print-a4 {
-    width: 210mm;
-    min-height: 297mm;
-    padding: 15mm;
-    margin: 0 auto;
-    font-size: 10.5px;
-    max-width: 210mm !important;
-    box-shadow: none !important;
+  /* ── 4. Reveal ONLY the printable scorecard content ── */
+  #printable-scorecard-content,
+  #printable-scorecard-content * {
+    visibility: visible !important;
   }
 
-  #printable-scorecard-content.print-letter {
-    width: 8.5in;
-    min-height: 11in;
-    padding: 0.5in;
-    margin: 0 auto;
-    font-size: 10.5px;
-    max-width: 8.5in !important;
-    box-shadow: none !important;
-  }
-
+  /* ── 5. Lift the scorecard to the document origin.
+          position:absolute escapes ANY modal overflow:hidden ancestor,
+          while still allowing child elements to flow normally inside it. ── */
   #printable-scorecard-content {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
     max-width: 100% !important;
-    margin: 0 auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
     box-shadow: none !important;
+    background: #ffffff !important;
   }
+
+  /* Remove space-y gaps between the two page divs */
+  #printable-scorecard-content > * {
+    margin: 0 !important;
+  }
+
+  /* ── 6. Page 1: render content, then force a new print page AFTER ── */
+  #scorecard-page-1 {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 6mm 4mm !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+  }
+
+  /* ── 7. Page 2: force a new print page BEFORE ── */
+  #scorecard-page-2 {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 6mm 4mm !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    page-break-before: always !important;
+    break-before: page !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+  }
+
+  /* ── 8. Hidden spacer div between pages ── */
+  .page-break {
+    display: none !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* ── 9. Tables: flow naturally across print pages ── */
+  #printable-scorecard-content table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+  }
+
+  /* ── 10. Rows: never split a single row across a page ── */
+  #printable-scorecard-content tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  /* ── 11. Section headers: stay attached to the content that follows ── */
+  #printable-scorecard-content thead {
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+
+  /* ── 12. Explicit background colors — required for Chrome/Edge print ── */
+  #printable-scorecard-content .bg-slate-100 { background-color: #f1f5f9 !important; }
+  #printable-scorecard-content .bg-slate-200 { background-color: #e2e8f0 !important; }
+  #printable-scorecard-content .bg-amber-50  { background-color: #fffbeb !important; }
+  #printable-scorecard-content .text-hdi-red   { color: #cc0000 !important; }
+  #printable-scorecard-content .text-brand-700 { color: #c2440f !important; }
 }
+
+
 
 /* =============================================
    CUSTOM SCROLLBARS
@@ -434,3 +502,4 @@
 [data-tooltip]:hover::after {
   opacity: 1;
 }
+

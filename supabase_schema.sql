@@ -92,7 +92,48 @@ CREATE TABLE IF NOT EXISTS public.evaluation_templates (
     evaluation_period VARCHAR(100) NOT NULL,
     eligibility_weight NUMERIC(5,2) DEFAULT 85.00,
     core_values_weight NUMERIC(5,2) DEFAULT 15.00,
+    full_payload JSONB,
     is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.evaluation_templates ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow public evaluation_templates insert" ON public.evaluation_templates;
+DROP POLICY IF EXISTS "Allow public evaluation_templates select" ON public.evaluation_templates;
+DROP POLICY IF EXISTS "Allow public evaluation_templates update" ON public.evaluation_templates;
+DROP POLICY IF EXISTS "Allow public evaluation_templates delete" ON public.evaluation_templates;
+
+CREATE POLICY "Allow public evaluation_templates insert" ON public.evaluation_templates FOR INSERT WITH CHECK (true);
+CREATE POLICY "Allow public evaluation_templates select" ON public.evaluation_templates FOR SELECT USING (true);
+CREATE POLICY "Allow public evaluation_templates update" ON public.evaluation_templates FOR UPDATE USING (true);
+CREATE POLICY "Allow public evaluation_templates delete" ON public.evaluation_templates FOR DELETE USING (true);
+
+-- ==============================================================================
+-- CHANGE 1: Dept Head Template Workflow — Add status/ownership columns to templates
+-- ==============================================================================
+ALTER TABLE public.evaluation_templates ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'draft'
+  CHECK (status IN ('draft','submitted_to_pod','returned_for_revision','resubmitted_to_pod','pod_review','approved','deployed'));
+ALTER TABLE public.evaluation_templates ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
+ALTER TABLE public.evaluation_templates ADD COLUMN IF NOT EXISTS created_by_user_id UUID;
+ALTER TABLE public.evaluation_templates ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(150);
+ALTER TABLE public.evaluation_templates ADD COLUMN IF NOT EXISTS pod_remarks TEXT;
+ALTER TABLE public.evaluation_templates ADD COLUMN IF NOT EXISTS submitted_at TIMESTAMPTZ;
+ALTER TABLE public.evaluation_templates ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
+
+-- CHANGE 3: Calendar-based Evaluation Period — Add start/end date columns to templates
+ALTER TABLE public.evaluation_templates ADD COLUMN IF NOT EXISTS start_date DATE;
+ALTER TABLE public.evaluation_templates ADD COLUMN IF NOT EXISTS end_date DATE;
+
+-- 5B. CORE VALUES TABLE (template-scoped Part 1B definitions)
+CREATE TABLE IF NOT EXISTS public.core_values (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    template_id UUID NOT NULL REFERENCES public.evaluation_templates(id) ON DELETE CASCADE,
+    name VARCHAR(150) NOT NULL,
+    description TEXT,
+    weight_percent NUMERIC(5,2) NOT NULL DEFAULT 0.00,
+    sort_order INT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -107,6 +148,9 @@ CREATE TABLE IF NOT EXISTS public.kpis (
     evidence_required BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_core_values_template_id ON public.core_values(template_id);
+CREATE INDEX IF NOT EXISTS idx_kpis_template_id ON public.kpis(template_id);
 
 -- 7. EVALUATIONS TABLE (SCORECARDS)
 CREATE TABLE IF NOT EXISTS public.evaluations (
@@ -146,6 +190,42 @@ CREATE TABLE IF NOT EXISTS public.evaluations (
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- ==============================================================================
+-- CALIBRATION REQUESTS TABLE (Placed after evaluations & employees exist)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.calibration_requests (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    evaluation_id UUID REFERENCES public.evaluations(id) ON DELETE CASCADE,
+    employee_id UUID REFERENCES public.employees(id) ON DELETE CASCADE,
+    employee_name VARCHAR(150) NOT NULL,
+    department_id UUID REFERENCES public.departments(id) ON DELETE SET NULL,
+    department_name VARCHAR(100) NOT NULL,
+    evaluation_title VARCHAR(200),
+    requested_component VARCHAR(200) NOT NULL,
+    current_value TEXT,
+    requested_value TEXT NOT NULL,
+    employee_remark TEXT,
+    status VARCHAR(50) NOT NULL DEFAULT 'pending_dept_head'
+        CHECK (status IN ('pending_dept_head','accepted','rejected','resubmitted_to_pod','pod_approved','pod_rejected','deployed')),
+    dept_head_decision VARCHAR(50),
+    dept_head_remark TEXT,
+    dept_head_reviewed_at TIMESTAMPTZ,
+    pod_decision VARCHAR(50),
+    pod_remark TEXT,
+    pod_reviewed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.calibration_requests ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public calibration_requests all" ON public.calibration_requests;
+CREATE POLICY "Allow public calibration_requests all" ON public.calibration_requests FOR ALL USING (true) WITH CHECK (true);
+
+CREATE INDEX IF NOT EXISTS idx_calibration_requests_employee_id ON public.calibration_requests(employee_id);
+CREATE INDEX IF NOT EXISTS idx_calibration_requests_evaluation_id ON public.calibration_requests(evaluation_id);
+CREATE INDEX IF NOT EXISTS idx_calibration_requests_department_id ON public.calibration_requests(department_id);
+CREATE INDEX IF NOT EXISTS idx_calibration_requests_status ON public.calibration_requests(status);
 
 -- Ensure existing database instances add missing columns safely
 ALTER TABLE public.evaluations ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES public.employees(id) ON DELETE CASCADE;
@@ -242,6 +322,36 @@ CREATE TABLE IF NOT EXISTS public.notifications (
     read_by_users JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- 12B. DIRECT MESSAGES & CONCERNS TABLE
+CREATE TABLE IF NOT EXISTS public.direct_messages (
+    id VARCHAR(100) PRIMARY KEY,
+    sender_id VARCHAR(100) NOT NULL,
+    sender_name VARCHAR(150) NOT NULL,
+    sender_role VARCHAR(50),
+    sender_avatar_url TEXT,
+    sender_department VARCHAR(100),
+    recipient_id VARCHAR(100) NOT NULL,
+    recipient_name VARCHAR(150) NOT NULL,
+    recipient_role VARCHAR(50),
+    recipient_avatar_url TEXT,
+    recipient_department VARCHAR(100),
+    subject VARCHAR(200),
+    message TEXT NOT NULL,
+    is_concern BOOLEAN DEFAULT FALSE,
+    category VARCHAR(100),
+    is_read BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.direct_messages ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public direct_messages all" ON public.direct_messages;
+CREATE POLICY "Allow public direct_messages all" ON public.direct_messages FOR ALL USING (true) WITH CHECK (true);
+
+CREATE INDEX IF NOT EXISTS idx_direct_messages_sender_id ON public.direct_messages(sender_id);
+CREATE INDEX IF NOT EXISTS idx_direct_messages_recipient_id ON public.direct_messages(recipient_id);
+CREATE INDEX IF NOT EXISTS idx_direct_messages_created_at ON public.direct_messages(created_at);
 
 -- 13. AUDIT LOGS TABLE
 CREATE TABLE IF NOT EXISTS public.audit_logs (
@@ -427,23 +537,22 @@ CREATE POLICY "Allow public departments select" ON public.departments FOR SELECT
 CREATE POLICY "Allow public departments update" ON public.departments FOR UPDATE USING (true);
 
 -- 5. CHILD RELATIONAL TABLES RLS
-ALTER TABLE public.kpi_ratings ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.core_value_ratings ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.digital_signatures ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.evidence_files ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.kpis ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.core_values ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Allow public kpi_ratings all" ON public.kpi_ratings;
 DROP POLICY IF EXISTS "Allow public core_value_ratings all" ON public.core_value_ratings;
 DROP POLICY IF EXISTS "Allow public digital_signatures all" ON public.digital_signatures;
 DROP POLICY IF EXISTS "Allow public evidence_files all" ON public.evidence_files;
 DROP POLICY IF EXISTS "Allow public kpis all" ON public.kpis;
+DROP POLICY IF EXISTS "Allow public core_values all" ON public.core_values;
 
 CREATE POLICY "Allow public kpi_ratings all" ON public.kpi_ratings FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow public core_value_ratings all" ON public.core_value_ratings FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow public digital_signatures all" ON public.digital_signatures FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow public evidence_files all" ON public.evidence_files FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "Allow public kpis all" ON public.kpis FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Allow public core_values all" ON public.core_values FOR ALL USING (true) WITH CHECK (true);
 
 -- ==============================================================================
 -- SUPABASE REALTIME PUBLICATION SETUP
@@ -458,6 +567,9 @@ BEGIN
   BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.audit_logs; EXCEPTION WHEN duplicate_object THEN NULL; END;
   BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.evaluation_history; EXCEPTION WHEN duplicate_object THEN NULL; END;
   BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.evaluation_scorecard_archives; EXCEPTION WHEN duplicate_object THEN NULL; END;
+  BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.core_values; EXCEPTION WHEN duplicate_object THEN NULL; END;
+  BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.evaluation_templates; EXCEPTION WHEN duplicate_object THEN NULL; END;
+  BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.calibration_requests; EXCEPTION WHEN duplicate_object THEN NULL; END;
 END $$;
 
 -- STORAGE BUCKETS SETUP & STORAGE RLS POLICIES
@@ -563,3 +675,160 @@ CREATE TRIGGER trg_supersede_older_drafts
   BEFORE INSERT ON public.evaluations
   FOR EACH ROW
   EXECUTE FUNCTION public.supersede_older_drafts();
+
+-- ==============================================================================
+-- INITIAL SEED DATA: DEPARTMENTS
+-- ==============================================================================
+INSERT INTO public.departments (id, code, name, head_name, employee_count, is_active)
+VALUES
+  ('a0000000-0000-0000-0000-000000000001', 'ACC', 'Accounting', 'Mary Anne Murphy', 10, true),
+  ('a0000000-0000-0000-0000-000000000002', 'ADM', 'Admin', 'James Ivan Abendan', 8, true),
+  ('a0000000-0000-0000-0000-000000000003', 'BMC', 'BMC', 'Rara Carrillo', 12, true),
+  ('a0000000-0000-0000-0000-000000000004', 'FOP', 'Finance / Office of the President', 'Emman Buenaventura', 15, true),
+  ('a0000000-0000-0000-0000-000000000005', 'GAW', 'GA & World', 'Melette Floresca', 14, true),
+  ('a0000000-0000-0000-0000-000000000006', 'LGL', 'Legal', 'Jem delos Santos', 6, true),
+  ('a0000000-0000-0000-0000-000000000007', 'MKT', 'Marketing', 'Pam Fernando', 16, true),
+  ('a0000000-0000-0000-0000-000000000008', 'OPS', 'Operations', 'Jun Embuido', 25, true),
+  ('a0000000-0000-0000-0000-000000000009', 'POHR', 'People Operations (HR)', 'Malene Pellazo', 9, true),
+  ('a0000000-0000-0000-0000-000000000010', 'SLS', 'Sales', 'Sales Dept Head', 22, true),
+  ('a0000000-0000-0000-0000-000000000011', 'CRT', 'Creatives', 'Department Head', 8, true)
+ON CONFLICT (code) DO UPDATE 
+SET name = EXCLUDED.name, head_name = EXCLUDED.head_name, employee_count = EXCLUDED.employee_count;
+
+-- ==============================================================================
+-- INITIAL SEED DATA: EMPLOYEES / USERS
+-- ==============================================================================
+INSERT INTO public.employees (
+  id, employee_number, first_name, middle_name, last_name, name, email, username, password,
+  role, department_id, department_name, position, employment_status, date_hired,
+  is_active, is_approved, approval_status, requires_password_change, is_department_head, avatar_url
+) VALUES
+  (
+    'b0000000-0000-0000-0000-000000000001', 'ADMIN-001', 'System', '', 'Administrator', 'System Administrator',
+    'Admin.Systemad@hdiadventures.com', 'Admin.Systemad', 'ADMIN',
+    'system_admin', 'a0000000-0000-0000-0000-000000000002', 'Admin', 'System Administrator', 'Regular', '2024-01-01',
+    true, true, 'approved', true, false, 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80'
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000002', 'DH-ACC-01', 'Mary Anne', '', 'Murphy', 'Mary Anne Murphy',
+    'maryanne.murphy@hdiadventures.com', 'maryanne.murphy', 'password',
+    'dept_head', 'a0000000-0000-0000-0000-000000000001', 'Accounting', 'Department Head - Accounting', 'Regular', '2024-01-01',
+    true, true, 'approved', false, true, 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80'
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000003', 'DH-ADM-01', 'James Ivan', '', 'Abendan', 'James Ivan Abendan',
+    'james.abendan@hdiadventures.com', 'james.abendan', 'password',
+    'dept_head', 'a0000000-0000-0000-0000-000000000002', 'Admin', 'Department Head - Admin', 'Regular', '2024-01-01',
+    true, true, 'approved', false, true, 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80'
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000004', 'DH-BMC-01', 'Rara', '', 'Carrillo', 'Rara Carrillo',
+    'rara.carrillo@hdiadventures.com', 'rara.carrillo', 'password',
+    'dept_head', 'a0000000-0000-0000-0000-000000000003', 'BMC', 'Department Head - BMC', 'Regular', '2024-01-01',
+    true, true, 'approved', false, true, 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150&auto=format&fit=crop&q=80'
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000005', 'DH-FOP-01', 'Emman', '', 'Buenaventura', 'Emman Buenaventura',
+    'emman.buenaventura@hdiadventures.com', 'emman.buenaventura', 'password',
+    'president', 'a0000000-0000-0000-0000-000000000004', 'Finance / Office of the President', 'President & Department Head', 'Regular', '2024-01-01',
+    true, true, 'approved', false, true, 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80'
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000006', 'DH-GAW-01', 'Melette', '', 'Floresca', 'Melette Floresca',
+    'melette.floresca@hdiadventures.com', 'melette.floresca', 'password',
+    'dept_head', 'a0000000-0000-0000-0000-000000000005', 'GA & World', 'Department Head - GA & World', 'Regular', '2024-01-01',
+    true, true, 'approved', false, true, 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000007', 'DH-LGL-01', 'Jem', '', 'delos Santos', 'Jem delos Santos',
+    'jem.delossantos@hdiadventures.com', 'jem.delossantos', 'password',
+    'dept_head', 'a0000000-0000-0000-0000-000000000006', 'Legal', 'Department Head - Legal', 'Regular', '2024-01-01',
+    true, true, 'approved', false, true, 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=150&auto=format&fit=crop&q=80'
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000008', 'DH-MKT-01', 'Pam', '', 'Fernando', 'Pam Fernando',
+    'pam.fernando@hdiadventures.com', 'pam.fernando', 'password',
+    'dept_head', 'a0000000-0000-0000-0000-000000000007', 'Marketing', 'Department Head - Marketing', 'Regular', '2024-01-01',
+    true, true, 'approved', false, true, 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80'
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000009', 'DH-OPS-01', 'Jun', '', 'Embuido', 'Jun Embuido',
+    'jun.embuido@hdiadventures.com', 'jun.embuido', 'password',
+    'dept_head', 'a0000000-0000-0000-0000-000000000008', 'Operations', 'Department Head - Operations', 'Regular', '2024-01-01',
+    true, true, 'approved', false, true, 'https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80'
+  ),
+  (
+    'b0000000-0000-0000-0000-000000000010', 'DH-POHR-01', 'Malene', '', 'Pellazo', 'Malene Pellazo',
+    'malene.pellazo@hdiadventures.com', 'malene.pellazo', 'password',
+    'pod', 'a0000000-0000-0000-0000-000000000009', 'People Operations (HR)', 'Department Head - People Operations (HR)', 'Regular', '2024-01-01',
+    true, true, 'approved', false, true, 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150&auto=format&fit=crop&q=80'
+  )
+ON CONFLICT (employee_number) DO UPDATE 
+SET 
+  name = EXCLUDED.name,
+  first_name = EXCLUDED.first_name,
+  last_name = EXCLUDED.last_name,
+  email = EXCLUDED.email,
+  username = EXCLUDED.username,
+  position = EXCLUDED.position,
+  role = EXCLUDED.role,
+  department_id = EXCLUDED.department_id,
+  department_name = EXCLUDED.department_name,
+  is_active = true,
+  is_approved = true;
+
+-- Update department head user IDs in departments table
+UPDATE public.departments SET head_user_id = (SELECT id FROM public.employees WHERE employee_number = 'DH-ACC-01') WHERE code = 'ACC';
+UPDATE public.departments SET head_user_id = (SELECT id FROM public.employees WHERE employee_number = 'DH-ADM-01') WHERE code = 'ADM';
+UPDATE public.departments SET head_user_id = (SELECT id FROM public.employees WHERE employee_number = 'DH-BMC-01') WHERE code = 'BMC';
+UPDATE public.departments SET head_user_id = (SELECT id FROM public.employees WHERE employee_number = 'DH-FOP-01') WHERE code = 'FOP';
+UPDATE public.departments SET head_user_id = (SELECT id FROM public.employees WHERE employee_number = 'DH-GAW-01') WHERE code = 'GAW';
+UPDATE public.departments SET head_user_id = (SELECT id FROM public.employees WHERE employee_number = 'DH-LGL-01') WHERE code = 'LGL';
+UPDATE public.departments SET head_user_id = (SELECT id FROM public.employees WHERE employee_number = 'DH-MKT-01') WHERE code = 'MKT';
+UPDATE public.departments SET head_user_id = (SELECT id FROM public.employees WHERE employee_number = 'DH-OPS-01') WHERE code = 'OPS';
+UPDATE public.departments SET head_user_id = (SELECT id FROM public.employees WHERE employee_number = 'DH-POHR-01') WHERE code = 'POHR';
+
+-- ==============================================================================
+-- INITIAL SEED DATA: EVALUATION CYCLES
+-- ==============================================================================
+INSERT INTO public.evaluation_cycles (id, name, period, start_date, end_date, status, total_assigned, completed_count)
+VALUES (
+  'c0000000-0000-0000-0000-000000000001',
+  'FY 2025 Annual Performance Evaluation',
+  'January 1, 2025 - December 31, 2025',
+  '2025-01-01',
+  '2025-12-31',
+  'active',
+  137,
+  42
+)
+ON CONFLICT (id) DO NOTHING;
+
+-- ==============================================================================
+-- INITIAL SEED DATA: EVALUATION TEMPLATES
+-- ==============================================================================
+INSERT INTO public.evaluation_templates (
+  id, title, department_id, department_name, evaluation_period, eligibility_weight, core_values_weight, is_active, status
+) VALUES (
+  'd0000000-0000-0000-0000-000000000001',
+  'Sales Performance Evaluation Master Scorecard',
+  'a0000000-0000-0000-0000-000000000010',
+  'Sales',
+  'January-September 2025',
+  85.00,
+  15.00,
+  true,
+  'approved'
+)
+ON CONFLICT (id) DO NOTHING;
+
+-- Seed Core Values for Master Template
+INSERT INTO public.core_values (id, template_id, name, description, weight_percent, sort_order)
+VALUES
+  ('e0000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'Integrity & Ethics', 'Upholds highest standards of honesty, fairness, and business ethics.', 3.75, 1),
+  ('e0000000-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000001', 'Excellence & Performance', 'Consistently delivers top-tier results and strives for continuous improvement.', 3.75, 2),
+  ('e0000000-0000-0000-0000-000000000003', 'd0000000-0000-0000-0000-000000000001', 'Teamwork & Collaboration', 'Fosters positive collaboration across departments and supports team goals.', 3.75, 3),
+  ('e0000000-0000-0000-0000-000000000004', 'd0000000-0000-0000-0000-000000000001', 'Accountability & Ownership', 'Takes full ownership of duties, commitments, and professional conduct.', 3.75, 4)
+ON CONFLICT (id) DO NOTHING;
+
+

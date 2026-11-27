@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { User, Department, Role, EmploymentStatus, isPendingUser } from '../../types';
 import { 
   Users, 
@@ -13,15 +13,19 @@ import {
   Building2, 
   Mail, 
   Sparkles, 
-  Key, 
   Trash2,
   Briefcase,
   UserCircle,
   Check,
-  RotateCcw
+  RotateCcw,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  KeyRound
 } from 'lucide-react';
 import { RegisterEmployeeModal } from '../auth/RegisterEmployeeModal';
-import { deleteEmployeeFromSupabase, saveEmployeeToSupabase } from '../../services/supabaseService';
+import { deleteEmployeeFromSupabase, saveEmployeeToSupabase, saveEmployeeToSupabaseDetailed, syncAllMasterEmployeesToSupabase, adminResetEmployeePassword } from '../../services/supabaseService';
+import { isHashedPassword, hashPassword } from '../../utils/crypto';
 import * as XLSX from 'xlsx';
 
 interface EmployeeManagementProps {
@@ -36,8 +40,15 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
   onSaveUsers,
 }) => {
   const [userList, setUserList] = useState<User[]>(users);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  useEffect(() => {
+    setUserList(users);
+  }, [users]);
   const [activeTab, setActiveTab] = useState<'all' | 'dept_heads' | 'employees'>('all');
   const [searchTerm, setSearchTerm] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const suppressAutofillUntilRef = useRef<number>(0);
   const [filterDept, setFilterDept] = useState('ALL');
   const [filterPosition, setFilterPosition] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'ACTIVE' | 'PENDING' | 'INACTIVE'>('ALL');
@@ -75,6 +86,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
     passwordInput: '',
     forcePasswordChange: false,
   });
+  const [showPassword, setShowPassword] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -86,9 +98,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
     return Boolean(
       u.isDepartmentHead || 
       u.role === 'dept_head' || 
-      u.position.toLowerCase().includes('department head') || 
-      u.position.toLowerCase().includes('head of') ||
-      u.position.toLowerCase().endsWith(' head')
+      u.position?.toLowerCase().includes('department head') || 
+      u.position?.toLowerCase().includes('head of') ||
+      u.position?.toLowerCase().endsWith(' head')
     );
   };
 
@@ -107,7 +119,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
     const matchesSearch = 
       fullName.includes(searchTerm.toLowerCase()) || 
       u.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      u.position.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (u.position && u.position.toLowerCase().includes(searchTerm.toLowerCase())) ||
       (u.employeeNumber && u.employeeNumber.toLowerCase().includes(searchTerm.toLowerCase()));
     
     const matchesDept = filterDept === 'ALL' || u.departmentName === filterDept;
@@ -144,6 +156,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
   };
 
   const handleOpenEdit = (user: User) => {
+    suppressAutofillUntilRef.current = Date.now() + 1500;
+    setSearchTerm('');
+    if (searchInputRef.current) searchInputRef.current.value = '';
     setEditingUser(user);
     // Find matching department by ID first, then by name, then leave blank
     const matchedDept = departments.find(d => d.id === user.departmentId) ||
@@ -160,10 +175,22 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
       position: user.position || '',
       role: user.role || 'employee',
       employmentStatus: user.employmentStatus || 'Regular',
-      passwordInput: user.password || '',
+      passwordInput: '',
       forcePasswordChange: Boolean(user.requiresPasswordChange),
     });
+    setShowPassword(false);
     setShowAddModal(true);
+  };
+
+  const handleCloseEditModal = () => {
+    suppressAutofillUntilRef.current = Date.now() + 2000;
+    setShowAddModal(false);
+    setSearchTerm('');
+    if (searchInputRef.current) searchInputRef.current.value = '';
+    setTimeout(() => {
+      setSearchTerm('');
+      if (searchInputRef.current) searchInputRef.current.value = '';
+    }, 100);
   };
 
   const handleToggleStatus = async (userId: string) => {
@@ -199,12 +226,41 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
       setUserList(updated);
       try {
         await onSaveUsers(updated);
-        await deleteEmployeeFromSupabase(user.id);
+        await deleteEmployeeFromSupabase(user.id, user.email, user.employeeNumber);
         showToast(`Deleted account for ${user.name}`);
       } catch (err) {
         showToast('Failed to delete account. Please try again.');
         console.error('Failed to delete user:', err);
       }
+    }
+  };
+
+  const handleResetUserPassword = async (user: User) => {
+    const confirmMsg = `Are you sure you want to reset the password for ${user.name} (${user.email}) to the default password ("password123")?\n\nThis will take effect immediately. The employee will be required to change their password on next login.`;
+    if (!window.confirm(confirmMsg)) {
+      return;
+    }
+
+    try {
+      const res = await adminResetEmployeePassword(user, 'password123');
+      if (!res.success) {
+        showToast(res.error || 'Failed to reset password. Please try again.');
+        return;
+      }
+
+      const updatedUser: User = res.updatedUser || {
+        ...user,
+        password: await hashPassword('password123'),
+        requiresPasswordChange: true,
+      };
+
+      const updated = userList.map((u) => (u.id === user.id ? updatedUser : u));
+      setUserList(updated);
+      await onSaveUsers(updated);
+      showToast(`Password for ${user.name} has been reset to default: password123`);
+    } catch (err: any) {
+      showToast(err?.message || 'Error resetting password.');
+      console.error('Failed to reset user password:', err);
     }
   };
 
@@ -223,50 +279,77 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
       formData.position.toLowerCase().includes('head of')
     );
 
-    let savedTargetUser: User | null = null;
-
     if (editingUser) {
-      const updated = userList.map((u) => {
-        if (u.id === editingUser.id) {
-          const userObj: User = {
-            ...u,
-            firstName: formData.firstName,
-            middleName: formData.middleName,
-            lastName: formData.lastName,
-            name: fullName,
-            email: cleanEmail,
-            contactNumber: formData.contactNumber,
-            departmentId: formData.departmentId,
-            departmentName: dept?.name || formData.departmentName,
-            position: formData.position,
-            role: formData.role,
-            employmentStatus: formData.employmentStatus,
-            password: formData.passwordInput || u.password || '',
-            requiresPasswordChange: formData.forcePasswordChange,
-            isDepartmentHead: isDeptHeadPos,
-            isActive: u.isActive,
-            isApproved: u.isApproved,
-            approvalStatus: u.approvalStatus,
-          };
-          savedTargetUser = userObj;
-          return userObj;
-        }
-        return u;
-      });
-      setUserList(updated);
+      const cleanPw = formData.passwordInput.trim();
+      const isNewPasswordEntered = cleanPw.length > 0 && !isHashedPassword(cleanPw);
+      if (isNewPasswordEntered && cleanPw.length < 6) {
+        alert('Password must be at least 6 characters.');
+        return;
+      }
+      const finalPassword = isNewPasswordEntered ? await hashPassword(cleanPw) : (editingUser.password || '');
+      const previousEmail = editingUser.email;
+      const requiresChange = isNewPasswordEntered
+        ? formData.forcePasswordChange
+        : (formData.forcePasswordChange ?? editingUser.requiresPasswordChange ?? false);
+
+      const userObj: User = {
+        ...editingUser,
+        firstName: formData.firstName,
+        middleName: formData.middleName,
+        lastName: formData.lastName,
+        name: fullName,
+        email: cleanEmail,
+        contactNumber: formData.contactNumber,
+        departmentId: formData.departmentId,
+        departmentName: dept?.name || formData.departmentName,
+        position: formData.position,
+        role: formData.role,
+        employmentStatus: formData.employmentStatus,
+        password: finalPassword,
+        requiresPasswordChange: requiresChange,
+        isDepartmentHead: isDeptHeadPos,
+        isActive: editingUser.isActive,
+        isApproved: editingUser.isApproved,
+        approvalStatus: editingUser.approvalStatus,
+      };
+
       try {
-        await onSaveUsers(updated);
-        if (savedTargetUser) {
-          await saveEmployeeToSupabase(savedTargetUser);
+        const saveRes = await saveEmployeeToSupabaseDetailed(userObj, previousEmail);
+        if (!saveRes.success) {
+          const errMsg = saveRes.error?.message || 'Failed to update profile. Please try again.';
+          showToast(errMsg);
+          console.error('Failed to save employee to Supabase:', saveRes.error);
+          return;
         }
+
+        const verifiedUser = saveRes.verifiedUser || userObj;
+        const updated = userList.map((u) => (u.id === editingUser.id ? verifiedUser : u));
+        setUserList(updated);
+        await onSaveUsers(updated);
         showToast(`Updated personnel profile for ${fullName}`);
-      } catch (err) {
-        showToast('Failed to update profile. Please try again.');
+        suppressAutofillUntilRef.current = Date.now() + 2500;
+        setShowAddModal(false);
+        setSearchTerm('');
+        if (searchInputRef.current) searchInputRef.current.value = '';
+        setTimeout(() => {
+          setSearchTerm('');
+          if (searchInputRef.current) searchInputRef.current.value = '';
+        }, 50);
+        setTimeout(() => {
+          setSearchTerm('');
+          if (searchInputRef.current) searchInputRef.current.value = '';
+        }, 150);
+        setTimeout(() => {
+          setSearchTerm('');
+          if (searchInputRef.current) searchInputRef.current.value = '';
+        }, 500);
+      } catch (err: any) {
+        showToast(err?.message || 'Failed to update profile. Please try again.');
         console.error('Failed to save employee:', err);
       }
+    } else {
+      setShowAddModal(false);
     }
-
-    setShowAddModal(false);
   };
 
   const handleRegisterNewUser = async (newUser: User) => {
@@ -337,6 +420,14 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
 
           <div className="flex items-center space-x-1">
             <button
+              onClick={() => handleResetUserPassword(u)}
+              className="p-1.5 text-slate-400 hover:text-amber-600 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-950/40 transition-colors"
+              title={`Reset Password for ${u.name} to default ("password123")`}
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+
+            <button
               onClick={() => handleOpenEdit(u)}
               className="p-1.5 text-slate-500 hover:text-brand-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               title="Edit Personnel Profile"
@@ -367,6 +458,20 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
     );
   };
 
+  const handleSyncMasterAccounts = async () => {
+    setIsSyncing(true);
+    try {
+      const res = await syncAllMasterEmployeesToSupabase();
+      setToastMsg(`Successfully synchronized ${res.successCount} permanent employee accounts to database.`);
+      setTimeout(() => setToastMsg(''), 4000);
+    } catch (e: any) {
+      setToastMsg(`Sync encountered an issue: ${e.message || e}`);
+      setTimeout(() => setToastMsg(''), 4000);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   return (
     <div className="space-y-6 pb-12">
       
@@ -390,6 +495,15 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button 
+              onClick={handleSyncMasterAccounts} 
+              disabled={isSyncing}
+              className="btn btn-secondary btn-sm"
+              title="Ensure all master employee accounts are permanently written to Supabase database"
+            >
+              <ShieldCheck className={`w-4 h-4 text-[#F28C28] ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? 'Syncing...' : 'Sync Database Accounts'}
+            </button>
             <button onClick={handleExportCSV} className="btn btn-secondary btn-sm">
               <Download className="w-4 h-4" />
               Export Excel
@@ -474,14 +588,50 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
       <div className="card p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
         {/* Search */}
         <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           <input
-            type="text"
+            ref={searchInputRef}
+            type="search"
+            name="directory_search_filter"
+            id="directory_search_filter"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            data-lpignore="true"
+            data-form-type="other"
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={(e) => {
+              if (Date.now() < suppressAutofillUntilRef.current) {
+                if (searchInputRef.current) searchInputRef.current.value = '';
+                setSearchTerm('');
+                return;
+              }
+              setSearchTerm(e.target.value);
+            }}
+            onInput={(e) => {
+              if (Date.now() < suppressAutofillUntilRef.current) {
+                const target = e.target as HTMLInputElement;
+                target.value = '';
+                setSearchTerm('');
+              }
+            }}
             placeholder="Search by name, email, employee ID, position..."
-            className="search-bar-input"
+            className="search-bar-input pr-8"
           />
+          {searchTerm && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchTerm('');
+                if (searchInputRef.current) searchInputRef.current.value = '';
+              }}
+              title="Clear search filter"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Filters */}
@@ -568,7 +718,14 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
       {/* Edit Personnel Profile & Credentials Modal (Matching Screenshot UI) */}
       {showAddModal && editingUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl space-y-6 border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
+          <form
+            autoComplete="off"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSaveEmployee();
+            }}
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl space-y-6 border border-slate-200 dark:border-slate-800 max-h-[90vh] overflow-y-auto"
+          >
             
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
@@ -586,7 +743,8 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                 </div>
               </div>
               <button
-                onClick={() => setShowAddModal(false)}
+                type="button"
+                onClick={handleCloseEditModal}
                 className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -599,6 +757,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">First Name *</label>
                 <input
                   type="text"
+                  autoComplete="off"
                   required
                   value={formData.firstName}
                   onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
@@ -611,6 +770,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Middle Name</label>
                 <input
                   type="text"
+                  autoComplete="off"
                   value={formData.middleName}
                   onChange={(e) => setFormData({ ...formData, middleName: e.target.value })}
                   placeholder="Middle name..."
@@ -622,6 +782,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Last Name *</label>
                 <input
                   type="text"
+                  autoComplete="off"
                   required
                   value={formData.lastName}
                   onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
@@ -634,6 +795,10 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Email Address *</label>
                 <input
                   type="email"
+                  name="edit_user_email_address"
+                  id="edit_user_email_address"
+                  autoComplete="off"
+                  data-lpignore="true"
                   required
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -654,7 +819,9 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                 >
                   <option value="">— Select Department —</option>
                   {departments.map((d) => (
-                    <option key={d.id} value={d.id}>{d.name}</option>
+                    <option key={d.id} value={d.id}>
+                      {d.name}{d.companyName ? ` (${d.companyName})` : ''}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -663,6 +830,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Position Title</label>
                 <input
                   type="text"
+                  autoComplete="off"
                   value={formData.position}
                   onChange={(e) => setFormData({ ...formData, position: e.target.value })}
                   placeholder="Position title..."
@@ -704,29 +872,71 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
             {/* Account Password & Login Credentials Embedded Card */}
             <div className="p-4 rounded-2xl bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex items-center space-x-2">
-                  <Key className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <div>
                   <span className="font-bold text-xs text-amber-900 dark:text-amber-200">
                     Account Password & Login Credentials
                   </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormData((prev) => ({
+                        ...prev,
+                        passwordInput: 'password123',
+                        forcePasswordChange: true,
+                      }));
+                      setShowPassword(true);
+                      showToast('Default password "password123" filled in. Click Save Profile Changes to apply.');
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-200 hover:bg-amber-300 dark:bg-amber-900/60 dark:hover:bg-amber-800 text-amber-950 dark:text-amber-100 border border-amber-300 dark:border-amber-700 flex items-center space-x-1.5 transition-colors shadow-sm"
+                    title="Fill password input with default 'password123' and check force password change"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-amber-800 dark:text-amber-200" />
+                    <span>Reset to Default (password123)</span>
+                  </button>
+
+                  {editingUser?.password ? (
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300 flex items-center space-x-1">
+                      <ShieldCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      <span>Password Protected</span>
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300">
+                      No Password Set
+                    </span>
+                  )}
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center pt-1">
                 <div className="sm:col-span-6">
                   <label className="block text-[11px] font-bold text-amber-900 dark:text-amber-200 mb-1">
-                    Password
+                    {editingUser?.password ? 'Set New Password (optional)' : 'Create Password'}
                   </label>
-                  <input
-                    type="text"
-                    value={formData.passwordInput}
-                    onChange={(e) => setFormData({ ...formData, passwordInput: e.target.value })}
-                    placeholder="Enter password..."
-                    className="w-full px-3.5 py-2 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs outline-none focus:ring-2 focus:ring-amber-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      name="edit_user_new_password"
+                      id="edit_user_new_password"
+                      autoComplete="new-password"
+                      data-lpignore="true"
+                      value={formData.passwordInput}
+                      onChange={(e) => setFormData({ ...formData, passwordInput: e.target.value })}
+                      placeholder={editingUser?.password ? "••••••••" : "Enter password..."}
+                      className="w-full px-3.5 py-2 pr-10 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    >
+                      {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
 
-                <div className="sm:col-span-6 flex items-center space-x-2 pt-4 sm:pt-0">
+                <div className="sm:col-span-6 flex items-center space-x-2 pt-2 sm:pt-0">
                   <input
                     type="checkbox"
                     id="forcePasswordCheck"
@@ -745,14 +955,13 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end space-x-3">
               <button
                 type="button"
-                onClick={() => setShowAddModal(false)}
+                onClick={handleCloseEditModal}
                 className="px-5 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 Cancel
               </button>
               <button
-                type="button"
-                onClick={handleSaveEmployee}
+                type="submit"
                 className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-md flex items-center space-x-1.5 transition-colors"
               >
                 <Check className="w-4 h-4" />
@@ -760,7 +969,7 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
               </button>
             </div>
 
-          </div>
+          </form>
         </div>
       )}
 

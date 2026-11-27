@@ -11,6 +11,14 @@ export type EmploymentStatus = 'Regular' | 'Probationary' | 'Contractual' | 'Pro
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
+export interface Company {
+  id: string;
+  name: string;
+  code: string;
+  description?: string;
+  isActive?: boolean;
+}
+
 export interface User {
   id: string;
   employeeNumber?: string;
@@ -22,14 +30,18 @@ export interface User {
   email: string;
   contactNumber?: string;
   role: Role;
+  companyId?: string;
+  companyName?: string;
   departmentId: string;
   departmentName: string;
-  position: string;
+  position?: string;
   employmentStatus?: EmploymentStatus;
   dateHired?: string;
   avatarUrl?: string;
   immediateSuperiorId?: string;
   immediateSuperiorName?: string;
+  immediateSupervisorId?: string;
+  immediateSupervisorName?: string;
   departmentHeadId?: string;
   departmentHeadName?: string;
   defaultTemplateId?: string;
@@ -67,10 +79,13 @@ export interface Department {
   id: string;
   name: string;
   code: string;
+  companyId?: string;
+  companyName?: string;
   headId?: string;
   headName: string;
   defaultTemplateId?: string;
-  employeeCount: number;
+  employeeCount?: number;
+  memberCount?: number;
   isActive?: boolean;
 }
 
@@ -82,8 +97,13 @@ export interface Position {
 }
 
 export interface RatingStandard {
-  rating: 1 | 2 | 3 | 4;
-  label: string; 
+  rating: 1 | 2 | 3 | 4 | 5;
+  label?: string;
+  description: string;
+}
+
+export interface KPIStandard {
+  rating: 1 | 2 | 3 | 4 | 5;
   description: string;
 }
 
@@ -94,29 +114,64 @@ export interface KPITemplateItem {
   name: string;
   description: string;
   weightPercent: number;
-  standards: RatingStandard[];
-  evidenceRequired: boolean;
+  standards?: RatingStandard[];
+  evidenceRequired?: boolean;
+}
+
+export interface KPI {
+  id: string;
+  name: string;
+  description: string;
+  weight: number; // percentage (e.g., 25 for 25%)
+  target?: string;
+  standards?: KPIStandard[];
 }
 
 export interface KRACategory {
   id: string;
   name: string;
-  categoryWeightPercent: number;
-  kpis: KPITemplateItem[];
+  weight?: number; // percentage (e.g., 60 for 60%)
+  categoryWeightPercent?: number;
+  kpis: KPITemplateItem[] | KPI[] | any[];
 }
+
+export type TemplateStatus = 
+  | 'draft' 
+  | 'submitted_to_is'
+  | 'is_review'
+  | 'returned_by_is'
+  | 'is_approved'
+  | 'submitted_to_pod' 
+  | 'returned_for_revision' 
+  | 'resubmitted_to_pod' 
+  | 'pod_review' 
+  | 'returned_by_pod'
+  | 'pod_approved'
+  | 'approved' 
+  | 'deployed';
 
 export interface EvaluationTemplate {
   id: string;
   title: string;
+  companyId?: string;
+  companyName?: string;
   departmentId: string;
   departmentName: string;
   evaluationPeriod: string;
+  startDate?: string;   // ISO date string, e.g. "2026-01-01"
+  endDate?: string;     // ISO date string, e.g. "2026-12-31"
+  isCustomPeriod?: boolean;
+  customPeriodStart?: string;
+  customPeriodEnd?: string;
+  kraWeight?: number; // typically 85
+  coreValuesWeight?: number; // typically 15
   kraCategories: KRACategory[];
   formulaConfig: {
     eligibilityWeight: number;
     coreValuesWeight: number;
   };
-  classificationRanges: {
+  coreValues: CoreValue[];
+  classificationRanges?: {
     min: number;
     max: number;
     label: string;
@@ -125,6 +180,58 @@ export interface EvaluationTemplate {
   }[];
   isActive: boolean;
   createdAt: string;
+  // Template workflow & ownership fields
+  status?: TemplateStatus;
+  createdByRole?: string;
+  createdByUserId?: string;
+  createdByName?: string;
+  createdForEmployeeId?: string;
+  createdForEmployeeName?: string;
+  createdForUserId?: string;
+  createdForName?: string;
+  createdForEmployeeNumber?: string;
+  createdForPosition?: string;
+  templateSource?: 'EMPLOYEE' | 'IS' | 'POD' | 'DEPT_HEAD';
+  immediateSuperiorId?: string;
+  immediateSuperiorName?: string;
+  immediateSupervisorId?: string;
+  immediateSupervisorName?: string;
+  currentReviewerId?: string;
+  currentReviewerName?: string;
+  isRemarks?: string;
+  isReviewRemarks?: string;
+  podRemarks?: string;
+  submittedAt?: string;
+  reviewedAt?: string;
+  isApprovedAt?: string;
+  podApprovedAt?: string;
+  deployedAt?: string;
+  updatedAt?: string;
+  submittedToIsAt?: string;
+  submittedToPodAt?: string;
+  isReviewedAt?: string;
+  isReviewerId?: string;
+  isReviewerName?: string;
+  podReviewedAt?: string;
+  podReviewerId?: string;
+  podReviewerName?: string;
+  version?: number;
+  isLocked?: boolean;
+  revisionHistory?: any[];
+  // Reusable template & deployment cycle links
+  isReusable?: boolean;
+  savedAsReusableAt?: string;
+  savedByUserId?: string;
+  savedByName?: string;
+  sourceTemplateId?: string;
+  sourceTemplateTitle?: string;
+  deploymentCycleId?: string;
+  deploymentCycleName?: string;
+  deployedByUserId?: string;
+  deployedByName?: string;
+  isArchived?: boolean;
+  archivedAt?: string;
+  archivedByUserId?: string;
 }
 
 export type DeploymentStatus = 'draft' | 'scheduled' | 'active' | 'closed' | 'archived';
@@ -162,6 +269,16 @@ export interface EvaluationCycle {
   completedCount: number;
 }
 
+// Change 4 — Rating Adjustment History
+export interface RatingAdjustment {
+  role: 'employee' | 'supervisor' | 'dept_head' | 'president' | 'pod';
+  adjustedBy: string;
+  previousRating: number;
+  newRating: number;
+  timestamp: string;
+  remark?: string;
+}
+
 export interface KPIRating {
   kpiId: string;
   kraId: string;
@@ -170,17 +287,21 @@ export interface KPIRating {
   weightPercent: number;
   selfRating: number;
   supervisorRating: number;
-  presidentRating?: number;
+  presidentRating: number;
+  podRating?: number;
   weightedScore: number;
   comments: string;
   standards: RatingStandard[];
   evidenceRequired: boolean;
+  ratingHistory?: RatingAdjustment[]; // Change 4 — sequential adjustment trail
 }
 
 export interface CoreValue {
   id: string;
   name: string;
   description: string;
+  weightPercent?: number;
+  sortOrder?: number;
 }
 
 export interface CoreValueRating {
@@ -331,9 +452,15 @@ export interface EvaluationScorecardArchive {
   employeeId: string;
   employeeName: string;
   employeeEmail?: string;
+  companyId?: string;
+  companyName?: string;
   departmentName: string;
   departmentId?: string;
   position: string;
+  immediateSuperiorId?: string;
+  immediateSuperiorName?: string;
+  immediateSupervisorId?: string;
+  immediateSupervisorName?: string;
   appraisalPeriod: string;
   cycleId?: string;
   templateId?: string;
@@ -371,15 +498,23 @@ export interface EvaluationScorecardArchive {
 export interface Evaluation {
   id: string;
   cycleId: string;
+  title?: string;
   templateId: string;
+  templateTitle?: string;
   workflowType: EvaluationWorkflowType;
   employeeId: string;
   userId: string;
   employeeName: string;
   employeeEmail?: string;
+  companyId?: string;
+  companyName?: string;
   departmentName: string;
   departmentId?: string;
   position: string;
+  immediateSuperiorId?: string;
+  immediateSuperiorName?: string;
+  immediateSupervisorId?: string;
+  immediateSupervisorName?: string;
   isDepartmentHead?: boolean;
   appraisalPeriod: string;
   appraisalDate: string;
@@ -400,6 +535,10 @@ export interface Evaluation {
 
   kpiRatings: KPIRating[];
   coreValueRatings: CoreValueRating[];
+  formulaConfig?: {
+    eligibilityWeight: number;
+    coreValuesWeight: number;
+  };
   developmentPlan: DevelopmentPlan;
   personnelAction: PersonnelAction;
   signatures: {
@@ -446,6 +585,7 @@ export interface Notification {
   senderName?: string;
   dateTime?: string;
   evaluationId?: string;
+  templateId?: string;
 }
 
 export interface AuditLog {
@@ -457,3 +597,58 @@ export interface AuditLog {
   details: string;
   ipAddress?: string;
 }
+
+// Change 2 — Calibration Request
+export type CalibrationStatus =
+  | 'pending_dept_head'
+  | 'accepted'
+  | 'rejected'
+  | 'resubmitted_to_pod'
+  | 'pod_approved'
+  | 'pod_rejected'
+  | 'deployed';
+
+export interface CalibrationRequest {
+  id: string;
+  evaluationId: string;
+  employeeId: string;
+  employeeName: string;
+  departmentId: string;
+  departmentName: string;
+  evaluationTitle?: string;
+  requestedComponent: string; // e.g. "KPI: Sales Target Weight"
+  currentValue: string;       // e.g. "Weight: 20%"
+  requestedValue: string;     // e.g. "Weight: 15%"
+  employeeRemark: string;
+  status: CalibrationStatus;
+  deptHeadDecision?: 'accepted' | 'rejected';
+  deptHeadRemark?: string;
+  deptHeadReviewedAt?: string;
+  podDecision?: 'approved' | 'rejected';
+  podRemark?: string;
+  podReviewedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Messenger & Direct Concerns
+export interface DirectMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole?: string;
+  senderAvatarUrl?: string;
+  senderDepartment?: string;
+  recipientId: string;
+  recipientName: string;
+  recipientRole?: string;
+  recipientAvatarUrl?: string;
+  recipientDepartment?: string;
+  subject?: string;
+  message: string;
+  isConcern?: boolean;
+  category?: string; // e.g. 'General', 'Evaluation Concern', 'KPI Question', 'Calibration', 'System Support'
+  read: boolean;
+  createdAt: string;
+}
+
