@@ -71,8 +71,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const shortStatusText: Record<string, string> = {
     draft: 'Ready to fill out and submit.',
     reopened: 'Returned for revision — please update.',
-    pending_dept_head: 'Waiting for Department Head review.',
-    pending_supervisor: 'Waiting for Supervisor review.',
+    pending_supervisor: 'Waiting for Immediate Supervisor review.',
+    pending_dept_head: 'Waiting for Immediate Supervisor review.',
     pending_pod: 'Waiting for final POD review.',
     pod_validated: 'Completed and validated.',
     archived: 'Completed and archived.',
@@ -90,13 +90,13 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   }
 
   const currentStep = getStepIndex(displayEvaluation?.status);
-  const steps = ['Self', 'Dept Head', 'POD', 'Done'];
+  const steps = ['Self', 'Supervisor', 'POD', 'Done'];
   const ratingColors = ['', 'text-rose-600', 'text-amber-600', 'text-brand-600', 'text-emerald-600'];
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4 lg:h-full lg:overflow-hidden">
       {/* Compact Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl px-5 py-4 shadow-sm">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl px-5 py-3.5 shadow-sm">
         <div>
           <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">{getGreeting()}</p>
           <div className="flex items-center gap-2.5 flex-wrap mt-0.5">
@@ -131,9 +131,9 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       </div>
 
       {/* Two-Column Main Layout (Left: Summary & Status | Right: KPIs) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0">
         {/* LEFT PANEL */}
-        <div className="lg:col-span-5 space-y-4">
+        <div className="lg:col-span-5 flex flex-col gap-4 min-h-0">
           {/* Score Card */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
@@ -220,8 +220,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         </div>
 
         {/* RIGHT PANEL */}
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-col">
-          <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-col min-h-0 lg:h-full">
+          <div className="shrink-0 flex items-center justify-between pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">KPI Overview</h3>
             {displayEvaluation && (
               <div className="flex items-center gap-2">
@@ -244,7 +244,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           </div>
 
           {displayEvaluation && displayEvaluation.kpiRatings.length > 0 ? (
-            <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+            <div className="space-y-2 flex-1 min-h-0 overflow-y-auto pr-1">
               {displayEvaluation.kpiRatings.map((kpi) => {
                 const rating = kpi.supervisorRating || kpi.selfRating || 0;
                 return (

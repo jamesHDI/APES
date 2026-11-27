@@ -15,7 +15,8 @@ import {
   Briefcase,
   Building,
   Sparkles,
-  HelpCircle
+  HelpCircle,
+  Reply
 } from "lucide-react";
 import { 
   getStoredDirectMessages, 
@@ -82,8 +83,11 @@ export const MessengerModal: React.FC<MessengerModalProps> = ({
   const [replyText, setReplyText] = useState("");
   const [replyIsConcern, setReplyIsConcern] = useState(false);
   const [replyCategory, setReplyCategory] = useState("General Inquiry");
+  const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const replyInputRef = useRef<HTMLInputElement>(null);
 
   // Load messages — prefers Supabase, falls back to localStorage
   const loadMessages = async () => {
@@ -130,6 +134,7 @@ export const MessengerModal: React.FC<MessengerModalProps> = ({
 
   // Mark messages as read when selecting a partner
   useEffect(() => {
+    setReplyingTo(null);
     if (selectedPartnerId && currentUser?.id) {
       const threadMessages = messages.filter(
         m => m.senderId === selectedPartnerId &&
@@ -304,6 +309,9 @@ export const MessengerModal: React.FC<MessengerModalProps> = ({
       isConcern: replyIsConcern,
       category: replyIsConcern ? replyCategory : undefined,
       read: false,
+      replyToId: replyingTo?.id,
+      replyToSenderName: replyingTo?.senderName,
+      replyToMessage: replyingTo?.message,
       createdAt: new Date().toISOString()
     };
 
@@ -312,6 +320,7 @@ export const MessengerModal: React.FC<MessengerModalProps> = ({
     loadMessages();
     setReplyText("");
     setReplyIsConcern(false);
+    setReplyingTo(null);
     onMessagesUpdated?.();
 
     // Persist to Supabase for cross-device sync
@@ -803,10 +812,20 @@ export const MessengerModal: React.FC<MessengerModalProps> = ({
                   ) : (
                     activeThreadMessages.map((msg) => {
                       const isMe = msg.senderId === currentUser.id;
+                      const jumpToMessage = (targetId?: string) => {
+                        if (!targetId) return;
+                        const el = document.getElementById(`dm-msg-${targetId}`);
+                        if (el) {
+                          el.scrollIntoView({ behavior: "smooth", block: "center" });
+                          setHighlightedMsgId(targetId);
+                          setTimeout(() => setHighlightedMsgId((cur) => (cur === targetId ? null : cur)), 1600);
+                        }
+                      };
                       return (
                         <div
                           key={msg.id}
-                          className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
+                          id={`dm-msg-${msg.id}`}
+                          className={`group flex flex-col ${isMe ? "items-end" : "items-start"}`}
                         >
                           {/* Sender name for group/broadcaster */}
                           {!isMe && (
@@ -815,34 +834,69 @@ export const MessengerModal: React.FC<MessengerModalProps> = ({
                             </span>
                           )}
 
-                          {/* Message Card / Bubble */}
-                          <div
-                            className={`max-w-[80%] rounded-2xl p-3.5 shadow-sm space-y-1.5 ${
-                              isMe
-                                ? "bg-gradient-to-tr from-[#E96B1A] to-orange-600 text-white rounded-br-none"
-                                : "bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-bl-none"
-                            }`}
-                          >
-                            {/* Concern Tag Badge if flagged */}
-                            {msg.isConcern && (
-                              <div className={`p-1.5 px-2.5 rounded-lg text-[10px] font-bold flex items-center gap-1.5 ${
-                                isMe 
-                                  ? "bg-black/20 text-white" 
-                                  : "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                          <div className={`flex items-center gap-1.5 max-w-[85%] ${isMe ? "flex-row-reverse" : "flex-row"}`}>
+                            {/* Message Card / Bubble */}
+                            <div
+                              className={`rounded-2xl p-3.5 shadow-sm space-y-1.5 transition-all ${
+                                highlightedMsgId === msg.id ? "ring-2 ring-amber-400 ring-offset-2 dark:ring-offset-slate-900" : ""
+                              } ${
+                                isMe
+                                  ? "bg-gradient-to-tr from-[#E96B1A] to-orange-600 text-white rounded-br-none"
+                                  : "bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 rounded-bl-none"
+                              }`}
+                            >
+                              {/* Quoted Reply Preview */}
+                              {msg.replyToMessage && (
+                                <button
+                                  type="button"
+                                  onClick={() => jumpToMessage(msg.replyToId)}
+                                  className={`w-full text-left px-2.5 py-1.5 rounded-lg border-l-2 text-[11px] transition-opacity hover:opacity-90 ${
+                                    isMe
+                                      ? "bg-black/15 border-white/70 text-orange-50"
+                                      : "bg-slate-100 dark:bg-slate-700/70 border-[#E96B1A] text-slate-600 dark:text-slate-300"
+                                  }`}
+                                >
+                                  <p className={`text-[10px] font-bold truncate ${isMe ? "text-white" : "text-[#E96B1A] dark:text-orange-400"}`}>
+                                    {msg.replyToSenderName || "Replied message"}
+                                  </p>
+                                  <p className="truncate opacity-85">{msg.replyToMessage}</p>
+                                </button>
+                              )}
+
+                              {/* Concern Tag Badge if flagged */}
+                              {msg.isConcern && (
+                                <div className={`p-1.5 px-2.5 rounded-lg text-[10px] font-bold flex items-center gap-1.5 ${
+                                  isMe 
+                                    ? "bg-black/20 text-white" 
+                                    : "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                                }`}>
+                                  <AlertCircle className="w-3 h-3 text-amber-400 shrink-0" />
+                                  <span>[Concern: {msg.category || 'General'}] {msg.subject ? `• ${msg.subject}` : ''}</span>
+                                </div>
+                              )}
+
+                              <p className="text-xs leading-relaxed whitespace-pre-wrap">{msg.message}</p>
+
+                              <div className={`flex items-center justify-end gap-1 text-[9px] ${
+                                isMe ? "text-orange-200" : "text-slate-400"
                               }`}>
-                                <AlertCircle className="w-3 h-3 text-amber-400 shrink-0" />
-                                <span>[Concern: {msg.category || 'General'}] {msg.subject ? `• ${msg.subject}` : ''}</span>
+                                <span>{new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                                {isMe && <CheckCheck className="w-3 h-3 text-orange-200" />}
                               </div>
-                            )}
-
-                            <p className="text-xs leading-relaxed whitespace-pre-wrap">{msg.message}</p>
-
-                            <div className={`flex items-center justify-end gap-1 text-[9px] ${
-                              isMe ? "text-orange-200" : "text-slate-400"
-                            }`}>
-                              <span>{new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                              {isMe && <CheckCheck className="w-3 h-3 text-orange-200" />}
                             </div>
+
+                            {/* Reply to specific message button */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReplyingTo(msg);
+                                setTimeout(() => replyInputRef.current?.focus(), 0);
+                              }}
+                              title="Reply to this message"
+                              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-full text-slate-400 hover:text-[#E96B1A] hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-all shrink-0"
+                            >
+                              <Reply className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
                       );
@@ -856,6 +910,27 @@ export const MessengerModal: React.FC<MessengerModalProps> = ({
                   onSubmit={handleSendReply}
                   className="p-4 border-t border-slate-100 dark:border-slate-750 bg-white dark:bg-slate-850 space-y-2 shrink-0"
                 >
+                  {/* Active Reply-To Preview Banner */}
+                  {replyingTo && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-orange-50 dark:bg-orange-950/40 border-l-4 border-[#E96B1A] text-xs">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold text-[#E96B1A] dark:text-orange-400 flex items-center gap-1">
+                          <Reply className="w-3 h-3" />
+                          Replying to {replyingTo.senderId === currentUser.id ? "yourself" : replyingTo.senderName}
+                        </p>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">{replyingTo.message}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setReplyingTo(null)}
+                        aria-label="Cancel reply"
+                        className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800 shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
                   {/* Concern Toggle in Reply */}
                   <div className="flex items-center justify-between text-xs px-1">
                     <label className="flex items-center gap-2 cursor-pointer">
@@ -886,8 +961,9 @@ export const MessengerModal: React.FC<MessengerModalProps> = ({
 
                   <div className="flex items-center gap-2">
                     <input
+                      ref={replyInputRef}
                       type="text"
-                      placeholder={`Message ${selectedPartner.name}...`}
+                      placeholder={replyingTo ? `Reply to ${replyingTo.senderId === currentUser.id ? "yourself" : replyingTo.senderName}...` : `Message ${selectedPartner.name}...`}
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
                       className="flex-1 px-4 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E96B1A]"

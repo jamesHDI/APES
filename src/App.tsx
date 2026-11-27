@@ -187,26 +187,26 @@ export const isTabAllowedForRole = (tab: string, role?: Role): boolean => {
     case 'employee':
       return ['dashboard', 'evaluations', 'org_hierarchy', 'my_template', 'calibration_request', 'my_history', 'my_profile'].includes(tab);
     case 'supervisor':
-      return ['dashboard', 'evaluations', 'org_hierarchy', 'my_template', 'team_reviews', 'template_builder', 'reports', 'my_history', 'my_profile'].includes(tab);
+      return ['dashboard', 'evaluations', 'org_hierarchy', 'my_template', 'template_builder', 'reports', 'my_history', 'my_profile'].includes(tab);
     case 'dept_head':
-      return ['dashboard', 'evaluations', 'org_hierarchy', 'my_template', 'dept_actions', 'template_builder', 'calibration_requests', 'reports', 'my_history', 'my_profile'].includes(tab);
+      return ['dashboard', 'evaluations', 'org_hierarchy', 'my_template', 'template_builder', 'calibration_requests', 'reports', 'my_history', 'my_profile'].includes(tab);
     case 'president':
-      return ['dashboard', 'evaluations', 'org_hierarchy', 'my_template', 'dept_head_reviews', 'template_builder', 'reports', 'my_history', 'my_profile'].includes(tab);
+      return ['dashboard', 'evaluations', 'org_hierarchy', 'my_template', 'template_builder', 'reports', 'my_history', 'my_profile'].includes(tab);
     case 'pod':
       return [
-        'dashboard', 'evaluations', 'my_template', 'pod_validation', 'employee_mgmt', 'pending_approvals',
+        'dashboard', 'evaluations', 'my_template', 'employee_mgmt',
         'dept_mgmt', 'org_hierarchy', 'workflow_monitoring', 'evaluation_deployment',
         'template_builder', 'calibration_pod_review', 'admin_panel', 'my_history', 'reports', 'my_profile'
       ].includes(tab);
     case 'hr_admin':
       return [
-        'dashboard', 'evaluations', 'my_template', 'employee_mgmt', 'pending_approvals',
+        'dashboard', 'evaluations', 'my_template', 'employee_mgmt',
         'dept_mgmt', 'org_hierarchy', 'workflow_monitoring', 'evaluation_deployment',
         'template_builder', 'admin_panel', 'my_history', 'reports', 'my_profile'
       ].includes(tab);
     case 'system_admin':
       return [
-        'dashboard', 'my_template', 'employee_mgmt', 'pending_approvals', 'dept_mgmt',
+        'dashboard', 'my_template', 'employee_mgmt', 'dept_mgmt',
         'org_hierarchy', 'workflow_monitoring', 'evaluation_deployment',
         'template_builder', 'admin_panel', 'my_history', 'reports', 'my_profile'
       ].includes(tab);
@@ -1558,20 +1558,7 @@ export const App: React.FC = () => {
       return renderRoleDashboard();
     }
 
-    if (activeTab === 'dept_actions') {
-      return (
-        <DeptHeadDashboard
-          currentUser={currentUser}
-          evaluations={evaluations}
-          allUsers={users}
-          templates={templates}
-          onOpenEvaluation={handleOpenEvaluation}
-          onOpenTemplateBuilder={() => setActiveTab('template_builder')}
-        />
-      );
-    }
-
-    if (activeTab === 'evaluations' || activeTab === 'team_reviews' || activeTab === 'dept_head_reviews') {
+    if (activeTab === 'evaluations') {
       return (
         <EvaluationForm
           evaluation={currentEvaluation}
@@ -1591,38 +1578,12 @@ export const App: React.FC = () => {
       );
     }
 
-    if (activeTab === 'pod_validation') {
-      return (
-        <PODDashboard
-          currentUser={currentUser}
-          evaluations={evaluations}
-          departments={departments}
-          onOpenEvaluation={handleOpenEvaluation}
-          onOpenReports={() => setActiveTab('reports')}
-          onOpenWorkflowMonitoring={() => setActiveTab('workflow_monitoring')}
-          onOpenDeployment={() => setActiveTab('evaluation_deployment')}
-          onOpenTemplateBuilder={() => setActiveTab('template_builder')}
-        />
-      );
-    }
-
     if (activeTab === 'employee_mgmt') {
       return (
         <EmployeeManagement
           users={users}
           departments={departments}
           onSaveUsers={handleSaveUsers}
-        />
-      );
-    }
-
-    if (activeTab === 'pending_approvals') {
-      return (
-        <PendingApprovalsDashboard
-          users={users}
-          departments={departments}
-          onApproveUser={handleApproveUser}
-          onRejectUser={handleRejectUser}
         />
       );
     }
@@ -1877,8 +1838,8 @@ export const App: React.FC = () => {
             onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
           />
 
-          <main className="flex-1 min-w-0 overflow-y-auto">
-            <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-24 lg:pb-6">
+          <main className={`flex-1 min-w-0 ${activeTab === 'dashboard' ? 'overflow-y-auto lg:overflow-hidden' : 'overflow-y-auto'}`}>
+            <div className={`max-w-6xl mx-auto px-3 sm:px-6 py-4 ${activeTab === 'dashboard' ? 'lg:h-full lg:py-4 pb-20 lg:pb-4 flex flex-col' : 'sm:py-6 pb-24 lg:pb-6'}`}>
               {renderMainContent()}
             </div>
           </main>

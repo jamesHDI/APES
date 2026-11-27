@@ -96,7 +96,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
         { id: 'my_template', label: 'My Evaluation Template', icon: SlidersHorizontal },
         { id: 'template_builder', label: 'Team Template Reviews', icon: Layers, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
-        { id: 'team_reviews', label: 'Team Reviews', icon: CheckSquare, badge: pendingCount > 0 ? pendingCount : undefined },
         { id: 'reports', label: 'Reports', icon: BarChart3 },
         { id: 'my_history', label: 'Evaluation History', icon: History },
         { id: 'my_profile', label: 'My Profile', icon: UserCircle },
@@ -106,7 +105,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ...common,
         { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
         { id: 'my_template', label: 'My Evaluation Template', icon: SlidersHorizontal },
-        { id: 'dept_actions', label: 'Personnel Actions', icon: FileCheck },
         { id: 'template_builder', label: 'Dept Template Reviews', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
         { id: 'calibration_requests', label: 'Calibration Requests', icon: MessageSquare },
         { id: 'reports', label: 'Reports', icon: BarChart3 },
@@ -117,7 +115,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items = [
         ...common,
         { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
-        { id: 'dept_head_reviews', label: 'Dept Head Reviews', icon: Crown },
         { id: 'template_builder', label: 'Template Reviews', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
         { id: 'reports', label: 'Executive Reports', icon: BarChart3 },
         { id: 'my_history', label: 'Evaluation History', icon: History },
@@ -126,14 +123,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     } else if (currentRole === 'pod') {
       items = [
         ...common,
-        { id: 'pod_validation', label: 'POD Governance', icon: ShieldCheck },
         {
           id: 'management',
           label: 'People Management',
           icon: Users,
           children: [
             { id: 'employee_mgmt', label: 'Employee Directory', icon: Users },
-            { id: 'pending_approvals', label: 'Pending Approvals', icon: UserCheck, badge: pendingAccountCount },
             { id: 'dept_mgmt', label: 'Departments', icon: Building2 },
             { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
           ],
@@ -163,7 +158,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Users,
           children: [
             { id: 'employee_mgmt', label: 'Employee Directory', icon: Users },
-            { id: 'pending_approvals', label: 'Pending Approvals', icon: UserCheck, badge: pendingAccountCount },
             { id: 'dept_mgmt', label: 'Departments', icon: Building2 },
             { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
           ],
@@ -192,7 +186,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Users,
           children: [
             { id: 'employee_mgmt', label: 'Employee Directory', icon: Users },
-            { id: 'pending_approvals', label: 'Pending Approvals', icon: UserCheck, badge: pendingAccountCount },
             { id: 'dept_mgmt', label: 'Departments', icon: Building2 },
             { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
           ],

@@ -232,6 +232,23 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
   const eligibilityWeight = Number(currentTemplate.formulaConfig?.eligibilityWeight || 85);
   const coreValuesWeight = Number(currentTemplate.formulaConfig?.coreValuesWeight || 15);
 
+  // Check if currentUser is the employee's assigned Immediate Supervisor (works even if their role is pod/dept_head/president)
+  const evalOwnerRecord = allUsers.find(
+    (u) =>
+      u.id === evalData.employeeId ||
+      (evalData.employeeEmail && u.email?.toLowerCase() === evalData.employeeEmail.toLowerCase())
+  );
+  const isAssignedImmediateSupervisor = Boolean(
+    !isSelfEval &&
+    evalOwnerRecord &&
+    ((evalOwnerRecord.immediateSuperiorId &&
+      (evalOwnerRecord.immediateSuperiorId === currentUser.id ||
+        evalOwnerRecord.immediateSuperiorId === currentUser.employeeNumber)) ||
+      (evalOwnerRecord.immediateSuperiorName &&
+        currentUser.name &&
+        evalOwnerRecord.immediateSuperiorName.trim().toLowerCase() === currentUser.name.trim().toLowerCase()))
+  );
+
   // Strict Role-Based Section Locking Permissions
   const canEditEmployeeSection = !isReadOnly && !isCampaignBlocked && isSelfEval && (evalData.status === 'draft' || evalData.status === 'reopened');
 
@@ -240,6 +257,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
     evalData.status === 'employee_submitted' ||
     evalData.status === 'pending_supervisor'
   ) && (
+    isAssignedImmediateSupervisor ||
     currentRole === 'dept_head' ||
     currentRole === 'supervisor' ||
     (Boolean(currentUser.isDepartmentHead) && currentRole !== 'pod') ||
@@ -276,9 +294,9 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
     currentRole === 'pod' ||
     currentRole === 'system_admin' || 
     currentRole === 'hr_admin' ||
-    ((currentRole === 'dept_head' || Boolean(currentUser.isDepartmentHead)) &&
+    ((currentRole === 'supervisor' || currentRole === 'dept_head' || Boolean(currentUser.isDepartmentHead)) &&
       currentUser.id !== evalData.employeeId &&
-      (evalData.status === 'pending_dept_head' || evalData.status === 'employee_submitted' || evalData.status === 'pending_supervisor')) ||
+      (evalData.status === 'pending_supervisor' || evalData.status === 'pending_dept_head' || evalData.status === 'employee_submitted')) ||
     (currentRole === 'president' &&
       currentUser.id !== evalData.employeeId &&
       (evalData.status === 'pending_president' || evalData.status === 'department_head_submitted'))
@@ -556,21 +574,39 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
       showToast(`Self-evaluation submitted! Automatically routed to President: ${assignedTo}`);
     } else {
       const deptName = currentUser.departmentName || evalData.departmentName;
-      const deptHeadUser = allUsers.find(
-        u => (u.id === currentUser.departmentHeadId) || 
-             (u.role === 'dept_head' && u.departmentName === deptName) ||
-             (u.isDepartmentHead && u.departmentName === deptName)
-      );
+      const isNameLower = (currentUser.immediateSuperiorName || '').trim().toLowerCase();
+      const immediateSupervisorUser =
+        allUsers.find(
+          (u) =>
+            u.id !== currentUser.id &&
+            ((currentUser.immediateSuperiorId &&
+              (u.id === currentUser.immediateSuperiorId ||
+                u.employeeNumber === currentUser.immediateSuperiorId)) ||
+              (isNameLower && (u.name || '').trim().toLowerCase() === isNameLower))
+        ) ||
+        allUsers.find(
+          (u) => u.id !== currentUser.id && u.role === 'supervisor' && u.departmentName === deptName
+        ) ||
+        allUsers.find(
+          (u) =>
+            u.id !== currentUser.id &&
+            (u.id === currentUser.departmentHeadId ||
+              (u.role === 'dept_head' && u.departmentName === deptName))
+        );
 
-      const nextStatus = 'pending_dept_head';
-      const assignedTo = deptHeadUser ? `${deptHeadUser.name} (${deptName} Department Head)` : `${deptName} Department Head`;
+      const nextStatus = 'pending_supervisor';
+      const assignedTo = immediateSupervisorUser
+        ? `${immediateSupervisorUser.name} (Immediate Supervisor)`
+        : currentUser.immediateSuperiorName
+        ? `${currentUser.immediateSuperiorName} (Immediate Supervisor)`
+        : `${deptName} Immediate Supervisor`;
 
       const updatedAudit = addAuditEntry(
         'Self-Evaluation Submitted',
         evalData.status,
         nextStatus,
         assignedTo,
-        'Submitted for Department Head review.'
+        'Submitted for Immediate Supervisor review.'
       );
 
       const updated: Evaluation = {
@@ -585,18 +621,18 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
       setEvalData(updated);
       onSave(updated);
 
-      if (deptHeadUser) {
+      if (immediateSupervisorUser) {
         triggerWorkflowNotification(
-          deptHeadUser.id,
+          immediateSupervisorUser.id,
           updated,
           'Action Required: Employee Self-Evaluation Submitted',
-          `${currentUser.name} (${deptName}) has submitted their self-evaluation for your review.`,
+          `${currentUser.name} (${deptName}) has submitted their self-evaluation for your Immediate Supervisor review.`,
           currentUser.name
         );
       }
 
       confetti({ particleCount: 80, spread: 60, origin: { y: 0.6 } });
-      showToast(`Self-evaluation submitted! Automatically routed to Department Head: ${assignedTo}`);
+      showToast(`Self-evaluation submitted! Routed to Immediate Supervisor: ${assignedTo}`);
     }
   };
 
@@ -614,7 +650,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
     const podUser = allUsers.find(u => u.role === 'pod' || u.id === 'usr_e1527') || { id: 'usr_e1527', name: 'Maria Elena Pellazo' };
     const assignedTo = `${podUser.name} (People Operations / POD)`;
 
-    const updatedAudit = addAuditEntry('Department Head Review Completed', evalData.status, 'pending_pod', assignedTo, 'Review completed and submitted to POD.');
+    const updatedAudit = addAuditEntry('Immediate Supervisor Review Completed', evalData.status, 'pending_pod', assignedTo, 'Immediate Supervisor review completed and submitted to POD.');
 
     const finalizedKpis: KPIRating[] = evalData.kpiRatings.map(k => {
       const supRating = k.supervisorRating > 0 ? k.supervisorRating : (k.selfRating || 0);
@@ -642,12 +678,12 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
       podUser.id,
       updated,
       'Action Required: Evaluation Pending POD Validation',
-      `Department Head ${currentUser.name} completed review for ${evalData.employeeName}. Ready for final POD review by ${podUser.name}.`,
+      `Immediate Supervisor ${currentUser.name} completed review for ${evalData.employeeName}. Ready for final POD review by ${podUser.name}.`,
       currentUser.name
     );
 
     confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
-    showToast(`Department Head review finalized! Submitted to ${podUser.name} for POD validation.`);
+    showToast(`Immediate Supervisor review finalized! Submitted to ${podUser.name} for POD validation.`);
   };
 
   const handleFinalizePresident = () => {
@@ -1167,7 +1203,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
               </button>
             )}
 
-            {(currentRole === 'dept_head' || currentRole === 'supervisor' || (Boolean(currentUser.isDepartmentHead) && currentRole !== 'pod')) && 
+            {(isAssignedImmediateSupervisor || currentRole === 'dept_head' || currentRole === 'supervisor' || (Boolean(currentUser.isDepartmentHead) && currentRole !== 'pod')) && 
              (evalData.status === 'pending_dept_head' || evalData.status === 'pending_supervisor' || evalData.status === 'employee_submitted') && (
               <button onClick={handleFinalizeSupervisor} className="btn btn-success btn-sm">
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -2223,7 +2259,7 @@ export const EvaluationForm: React.FC<EvaluationFormProps> = ({
               </button>
             )}
 
-            {(currentRole === 'dept_head' || currentRole === 'supervisor' || (Boolean(currentUser.isDepartmentHead) && currentRole !== 'pod')) && 
+            {(isAssignedImmediateSupervisor || currentRole === 'dept_head' || currentRole === 'supervisor' || (Boolean(currentUser.isDepartmentHead) && currentRole !== 'pod')) && 
              (evalData.status === 'pending_dept_head' || evalData.status === 'pending_supervisor' || evalData.status === 'employee_submitted') && (
               <button
                 type="button"

@@ -226,7 +226,7 @@ export const getCurrentReviewerInfo = (evaluation: Evaluation, allUsers: User[] 
         };
     }
   } else {
-    // Regular Employee Workflow
+    // Regular Employee Workflow: Self -> Immediate Supervisor -> POD -> Completed
     switch (evaluation.status) {
       case 'draft':
       case 'reopened':
@@ -234,26 +234,33 @@ export const getCurrentReviewerInfo = (evaluation: Evaluation, allUsers: User[] 
           reviewerName: evaluation.employeeName,
           reviewerRole: 'Employee (Self)',
           currentStatusLabel: evaluation.status === 'reopened' ? 'Returned for Revision' : 'Self-Evaluation In Progress',
-          nextStepLabel: 'Department Head Review',
+          nextStepLabel: 'Immediate Supervisor Review',
           dateSubmitted: formattedSubmitted,
           lastUpdated
         };
       case 'employee_submitted':
       case 'pending_supervisor':
-      case 'pending_dept_head':
-        const deptHeadUser = allUsers.find(
-          u => (u.role === 'dept_head' && u.departmentName === evaluation.departmentName) ||
-               (u.isDepartmentHead && u.departmentName === evaluation.departmentName) ||
-               u.id === 'usr_dh_sls'
+      case 'pending_dept_head': {
+        const empRecord = allUsers.find(
+          (u) => u.id === evaluation.employeeId || (evaluation.employeeEmail && u.email?.toLowerCase() === evaluation.employeeEmail.toLowerCase())
+        );
+        const supervisorUser = allUsers.find(
+          (u) =>
+            (empRecord?.immediateSuperiorId && (u.id === empRecord.immediateSuperiorId || u.employeeNumber === empRecord.immediateSuperiorId)) ||
+            (empRecord?.immediateSuperiorName && u.name?.toLowerCase() === empRecord.immediateSuperiorName.toLowerCase()) ||
+            (u.role === 'supervisor' && u.departmentName === evaluation.departmentName)
         );
         return {
-          reviewerName: deptHeadUser ? deptHeadUser.name : `${evaluation.departmentName} Department Head`,
-          reviewerRole: 'Department Head / Supervisor',
-          currentStatusLabel: 'Under Department Head Review',
+          reviewerName: supervisorUser
+            ? supervisorUser.name
+            : empRecord?.immediateSuperiorName || `${evaluation.departmentName} Immediate Supervisor`,
+          reviewerRole: 'Immediate Supervisor',
+          currentStatusLabel: 'Under Immediate Supervisor Review',
           nextStepLabel: 'POD Review',
           dateSubmitted: formattedSubmitted,
           lastUpdated
         };
+      }
       case 'supervisor_completed':
       case 'department_head_submitted':
       case 'pending_pod':

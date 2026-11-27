@@ -3296,6 +3296,9 @@ const mapRowToDirectMessage = (row: any): DirectMessage => ({
   isConcern: row.is_concern || false,
   category: row.category || undefined,
   read: row.is_read || false,
+  replyToId: row.reply_to_id || undefined,
+  replyToSenderName: row.reply_to_sender_name || undefined,
+  replyToMessage: row.reply_to_message || undefined,
   createdAt: row.created_at || new Date().toISOString(),
 });
 
@@ -3347,6 +3350,9 @@ export const saveDirectMessageToSupabase = async (msg: DirectMessage): Promise<b
         is_concern: msg.isConcern || false,
         category: msg.category || null,
         is_read: msg.read || false,
+        reply_to_id: msg.replyToId || null,
+        reply_to_sender_name: msg.replyToSenderName || null,
+        reply_to_message: msg.replyToMessage || null,
         // NOTE: created_at is intentionally omitted — Supabase sets it via DEFAULT NOW()
         // so message ordering is always based on the server clock, not client device clocks.
       }, { onConflict: 'id', ignoreDuplicates: false });

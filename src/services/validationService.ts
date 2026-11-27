@@ -20,7 +20,7 @@ export function validateEvaluationForSubmission(
     errors.push('Employee is missing an assigned Department. Submission blocked. Contact HR Administrator.');
   }
 
-  // Rule 2 & 3: Department Head assignment & Active status check
+  // Rule 2 & 3: Immediate Supervisor assignment & Active status check (for regular employee self-eval)
   const deptName = currentUser.departmentName || evaluation.departmentName;
   const isEvalOwner = Boolean(
     (currentUser.id && (currentUser.id === evaluation.employeeId || currentUser.employeeNumber === evaluation.employeeId)) ||
@@ -29,18 +29,35 @@ export function validateEvaluationForSubmission(
   );
   const isDeptAuthorityRole = currentUser.role === 'dept_head' || currentUser.isDepartmentHead || currentUser.role === 'pod';
 
-  const deptHeadUser = allUsers.find(
-    u => (u.id === currentUser.departmentHeadId) || 
-         (u.role === 'dept_head' && u.departmentName === deptName) ||
-         (u.isDepartmentHead && u.departmentName === deptName)
-  );
+  const isNameLower = (currentUser.immediateSuperiorName || '').trim().toLowerCase();
+  const immediateSupervisorUser =
+    allUsers.find(
+      (u) =>
+        u.id !== currentUser.id &&
+        ((currentUser.immediateSuperiorId &&
+          (u.id === currentUser.immediateSuperiorId ||
+            u.employeeNumber === currentUser.immediateSuperiorId)) ||
+          (isNameLower && (u.name || '').trim().toLowerCase() === isNameLower))
+    ) ||
+    allUsers.find(
+      (u) => u.id !== currentUser.id && u.role === 'supervisor' && u.departmentName === deptName
+    ) ||
+    allUsers.find(
+      (u) =>
+        u.id !== currentUser.id &&
+        (u.id === currentUser.departmentHeadId ||
+          (u.role === 'dept_head' && u.departmentName === deptName) ||
+          (u.isDepartmentHead && u.departmentName === deptName))
+    );
 
-  // Skip dept-head-present requirement when the submitter IS the dept authority (dept_head / pod doing self-eval)
-  if (!isDeptAuthorityRole || !isEvalOwner) {
-    if (!deptHeadUser) {
-      errors.push(`No assigned Department Head found for department "${deptName}". Submission blocked.`);
-    } else if (deptHeadUser.isActive === false) {
-      errors.push(`Assigned Department Head (${deptHeadUser.name}) for "${deptName}" is currently inactive/archived. Submission blocked.`);
+  // Stage-specific validation checks
+  const isSelfEvalStage = (evaluation.status === 'draft' || evaluation.status === 'reopened') && isEvalOwner;
+
+  if (isSelfEvalStage && !isDeptAuthorityRole) {
+    if (!immediateSupervisorUser) {
+      errors.push(`No assigned Immediate Supervisor found for ${currentUser.name} (${deptName}). Submission blocked.`);
+    } else if (immediateSupervisorUser.isActive === false) {
+      errors.push(`Assigned Immediate Supervisor (${immediateSupervisorUser.name}) is currently inactive/archived. Submission blocked.`);
     }
   }
 
@@ -49,9 +66,23 @@ export function validateEvaluationForSubmission(
     errors.push('No evaluation template is assigned to this scorecard. Contact HR Administrator.');
   }
 
-  // Stage-specific validation checks
-  const isSelfEvalStage = (evaluation.status === 'draft' || evaluation.status === 'reopened') && isEvalOwner;
-  const isDeptHeadReviewerStage = (currentUser.role === 'dept_head' || currentUser.role === 'supervisor' || Boolean(currentUser.isDepartmentHead)) && 
+  const evalOwnerRecord = allUsers.find(
+    (u) =>
+      u.id === evaluation.employeeId ||
+      (evaluation.employeeEmail && u.email?.toLowerCase() === evaluation.employeeEmail.toLowerCase())
+  );
+  const isAssignedIS = Boolean(
+    !isEvalOwner &&
+    evalOwnerRecord &&
+    ((evalOwnerRecord.immediateSuperiorId &&
+      (evalOwnerRecord.immediateSuperiorId === currentUser.id ||
+        evalOwnerRecord.immediateSuperiorId === currentUser.employeeNumber)) ||
+      (evalOwnerRecord.immediateSuperiorName &&
+        currentUser.name &&
+        evalOwnerRecord.immediateSuperiorName.trim().toLowerCase() === currentUser.name.trim().toLowerCase()))
+  );
+
+  const isDeptHeadReviewerStage = (isAssignedIS || currentUser.role === 'dept_head' || currentUser.role === 'supervisor' || Boolean(currentUser.isDepartmentHead)) && 
     !isEvalOwner && 
     (evaluation.status === 'pending_dept_head' || evaluation.status === 'employee_submitted' || evaluation.status === 'pending_supervisor');
   const isPresidentStage = currentUser.role === 'president' && (evaluation.status === 'pending_president' || evaluation.status === 'department_head_submitted');
@@ -77,12 +108,12 @@ export function validateEvaluationForSubmission(
   if (isDeptHeadReviewerStage) {
     const unratedKpis = evaluation.kpiRatings.filter(k => (!k.supervisorRating || k.supervisorRating === 0) && (!k.selfRating || k.selfRating === 0));
     if (unratedKpis.length > 0) {
-      errors.push(`Department Head Section Incomplete: ${unratedKpis.length} KPI indicator(s) require valid ratings before submission.`);
+      errors.push(`Immediate Supervisor Section Incomplete: ${unratedKpis.length} KPI indicator(s) require valid ratings before submission.`);
     }
 
     const hasDhSig = evaluation.signatures.deptHead || (evaluation.signatures as any).dept_head || evaluation.signatures.supervisor;
     if (!hasDhSig) {
-      errors.push('Department Head Digital Signature Required: Please add your digital signature before forwarding to the next stage.');
+      errors.push('Immediate Supervisor Digital Signature Required: Please add your digital signature before forwarding to POD.');
     }
   }
 

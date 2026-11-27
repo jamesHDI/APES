@@ -84,9 +84,9 @@ export const PODDashboard: React.FC<PODDashboardProps> = ({
   const deptNames = [...new Set(evaluations.map((e) => e.departmentName))];
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4 lg:h-full lg:overflow-hidden">
       {/* Compact Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl px-5 py-4 shadow-sm">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl px-5 py-3.5 shadow-sm">
         <div>
           <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">{getGreeting()}</p>
           <div className="flex items-center gap-2.5 flex-wrap mt-0.5">
@@ -122,11 +122,11 @@ export const PODDashboard: React.FC<PODDashboardProps> = ({
       </div>
 
       {/* Two-Column Layout (Left: Stats + Pending Queue | Right: All Evaluations) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0">
         {/* LEFT PANEL */}
-        <div className="lg:col-span-4 space-y-4">
+        <div className="lg:col-span-4 flex flex-col gap-4 min-h-0">
           {/* Compact 2x2 Stats */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="shrink-0 grid grid-cols-2 gap-3">
             <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
               <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Pending POD</p>
               <p className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">{pendingPODReviews.length}</p>
@@ -146,8 +146,8 @@ export const PODDashboard: React.FC<PODDashboardProps> = ({
           </div>
 
           {/* Pending POD Queue */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
-            <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex-1 min-h-0 flex flex-col bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+            <div className="shrink-0 flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-100 dark:border-slate-800">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">Needs POD Review</h3>
               <span className="text-xs font-bold text-amber-600 dark:text-amber-400">{pendingPODReviews.length}</span>
             </div>
@@ -155,7 +155,7 @@ export const PODDashboard: React.FC<PODDashboardProps> = ({
             {pendingPODReviews.length === 0 ? (
               <p className="text-xs text-slate-400 text-center py-6">All caught up.</p>
             ) : (
-              <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
+              <div className="space-y-2 flex-1 min-h-0 overflow-y-auto pr-1">
                 {pendingPODReviews.map((ev) => (
                   <div
                     key={ev.id}
@@ -179,8 +179,8 @@ export const PODDashboard: React.FC<PODDashboardProps> = ({
         </div>
 
         {/* RIGHT PANEL: All Evaluations */}
-        <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="lg:col-span-8 flex flex-col min-h-0 lg:h-full bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm gap-3">
+          <div className="shrink-0 flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[180px]">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
@@ -208,14 +208,14 @@ export const PODDashboard: React.FC<PODDashboardProps> = ({
             >
               <option value="all">All Stages</option>
               <option value="self">Self</option>
-              <option value="dept_head">Dept Head</option>
+              <option value="dept_head">Immediate Supervisor</option>
               <option value="president">Executive</option>
               <option value="pod">POD Review</option>
               <option value="completed">Completed</option>
             </select>
           </div>
 
-          <div className="overflow-auto max-h-[410px] rounded-xl border border-slate-100 dark:border-slate-800">
+          <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-slate-100 dark:border-slate-800">
             <table className="w-full text-xs">
               <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800/90 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase">
                 <tr>

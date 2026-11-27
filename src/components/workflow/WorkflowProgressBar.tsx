@@ -19,7 +19,7 @@ export const WorkflowProgressBar: React.FC<WorkflowProgressBarProps> = ({
 
   const stepsRegular = [
     { id: 'draft', label: 'Self Evaluation', role: 'Employee', icon: FileEdit },
-    { id: 'pending_dept_head', label: 'Department Head Review', role: 'Department Head', icon: UserCheck },
+    { id: 'pending_supervisor', label: 'Immediate Supervisor Review', role: 'Immediate Supervisor', icon: UserCheck },
     { id: 'pending_pod', label: 'POD Review', role: 'POD Officer', icon: ShieldCheck },
     { id: 'archived', label: 'Archived / Completed', role: 'Completed', icon: Archive },
   ];

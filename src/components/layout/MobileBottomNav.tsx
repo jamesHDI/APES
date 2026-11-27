@@ -57,7 +57,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       case 'supervisor':
         return [
           { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
-          { id: 'team_reviews', label: 'Reviews', icon: CheckSquare, badge: pendingCount },
+          { id: 'evaluations', label: 'Reviews', icon: CheckSquare, badge: pendingCount },
           { id: 'template_builder', label: 'Templates', icon: Layers, badge: pendingTemplateCount },
           { id: 'reports', label: 'Reports', icon: BarChart3 },
           { id: '__menu', label: 'Menu', icon: Menu, isAction: true },

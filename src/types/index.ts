@@ -649,6 +649,9 @@ export interface DirectMessage {
   isConcern?: boolean;
   category?: string; // e.g. 'General', 'Evaluation Concern', 'KPI Question', 'Calibration', 'System Support'
   read: boolean;
+  replyToId?: string;
+  replyToSenderName?: string;
+  replyToMessage?: string;
   createdAt: string;
 }
 
