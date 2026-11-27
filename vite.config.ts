@@ -9,7 +9,10 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: {
       port: 3000,
-      open: true,
+      open: false,
+      proxy: {
+        '/api': 'http://localhost:3001',
+      },
     },
     build: {
       outDir: 'dist',

@@ -82,24 +82,9 @@ export const authenticateUser = async (credentials: LoginCredentials): Promise<{
   const inputPw = (password || '').trim();
   const storedPw = (matchedUser.password || '').trim();
 
-  // Developer Testing Mode credential check (predefined: 123456)
-  if (verifyDevCredential(inputPw)) {
-    console.log(`[Developer Testing Mode] Authorizing test access for account: ${matchedUser.email} (${matchedUser.name})`);
-    const devUser: User = {
-      ...matchedUser,
-      requiresPasswordChange: false, // Prevent forced password modal from interrupting testing
-    };
-
-    startDevTestingSession(devUser);
-    setCurrentUserStore(devUser);
-    sessionStorage.setItem('apes_session_active_v3', 'true');
-
-    return { user: devUser };
-  }
-
   let isPwValid = false;
   if (!storedPw) {
-    isPwValid = true;
+    isPwValid = false;
   } else if (isHashedPassword(storedPw)) {
     isPwValid = await verifyPassword(inputPw, storedPw);
   } else if (inputPw === storedPw) {

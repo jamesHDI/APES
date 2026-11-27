@@ -1,13 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { User, Department } from '../../types';
 import { authenticateUser, requestPasswordReset } from '../../services/authService';
-import { SelfRegisterModal } from './SelfRegisterModal';
 import {
   Mail,
   Key,
   ArrowRight,
   AlertCircle,
-  UserPlus,
   Eye,
   EyeOff,
   Clock,
@@ -30,16 +28,12 @@ const LOCKOUT_TIME_STORAGE_KEY = 'apes_login_lockout_until';
 export const LoginModal: React.FC<LoginModalProps> = ({
   isOpen,
   onLoginSuccess,
-  allUsers,
-  departments,
-  onRegisterNewUser,
 }) => {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showForgotModal, setShowForgotModal] = useState(false);
-  const [showSelfRegister, setShowSelfRegister] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotError, setForgotError] = useState<string | null>(null);
   const [forgotSuccess, setForgotSuccess] = useState<string | null>(null);
@@ -94,9 +88,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     e.preventDefault();
     setErrorMsg(null);
 
-    const isDevCredential = (password || '').trim() === '123456';
-
-    if (!isDevCredential && lockoutUntil && lockoutUntil > Date.now()) {
+    if (lockoutUntil && lockoutUntil > Date.now()) {
       const secs = Math.ceil((lockoutUntil - Date.now()) / 1000);
       setErrorMsg(`Too many failed login attempts (5/5). Account locked. Please wait ${secs}s before trying again.`);
       return;
@@ -231,13 +223,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   Employee Sign In
                 </h3>
               </div>
-              <button
-                onClick={() => setShowSelfRegister(true)}
-                className="px-3.5 py-2 rounded-xl bg-[#FFF4EA] dark:bg-brand-950/60 text-[#E96B1A] dark:text-brand-300 font-bold text-xs hover:bg-[#FFE8D1] dark:hover:bg-brand-900/60 transition-colors flex items-center gap-1.5 shadow-sm border border-[#F28C28]/30 dark:border-brand-800"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                Register Account
-              </button>
             </div>
 
             {/* Lockout Warning Banner */}
@@ -464,13 +449,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           </div>
         </div>
       )}
-
-      <SelfRegisterModal
-        isOpen={showSelfRegister}
-        onClose={() => setShowSelfRegister(false)}
-        departments={departments}
-        onRegisterSuccess={onRegisterNewUser}
-      />
     </div>
   );
 };
