@@ -318,7 +318,6 @@ export const DepartmentManagement: React.FC<DepartmentManagementProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-white">Department Management</h2>
-          <p className="text-xs text-slate-500">Configure departments, assign Department Heads, link evaluation templates, and manage staff members.</p>
         </div>
         <button
           onClick={handleOpenAdd}

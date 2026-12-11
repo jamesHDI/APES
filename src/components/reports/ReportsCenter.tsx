@@ -28,6 +28,7 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({ evaluations, depar
   const [filterDept, setFilterDept] = useState('ALL');
 
   const filteredEvaluations = evaluations.filter((ev) => {
+    if (ev.status === 'superseded') return false;
     const matchesSearch = ev.employeeName.toLowerCase().includes(searchTerm.toLowerCase()) ||
                           ev.departmentName.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesDept = filterDept === 'ALL' || ev.departmentName === filterDept;
@@ -101,9 +102,6 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({ evaluations, depar
         <div className="relative flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Enterprise Reports & Analytics Center</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Generate, filter, and export performance reports across all departments.
-            </p>
           </div>
           <button onClick={exportToExcel} className="btn btn-success btn-sm shrink-0">
             <FileSpreadsheet className="w-4 h-4" />
@@ -190,15 +188,15 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({ evaluations, depar
                 <tr key={ev.id} className="hover:bg-slate-50 dark:hover:bg-slate-750/50">
                   <td className="p-3 font-bold text-slate-900 dark:text-white">{ev.employeeName}</td>
                   <td className="p-3 text-slate-600 dark:text-slate-400">{ev.departmentName}</td>
-                  <td className="p-3 font-bold text-brand-600">{ev.eligibilityScore.toFixed(2)}</td>
-                  <td className="p-3 font-bold text-purple-600">{ev.totalCoreValuesWeightedRating.toFixed(2)}</td>
-                  <td className="p-3 font-black text-hdi-red text-sm">{ev.finalRating.toFixed(2)}</td>
+                  <td className="p-3 font-bold text-brand-600">{(ev.eligibilityScore ?? 0).toFixed(2)}</td>
+                  <td className="p-3 font-bold text-purple-600">{(ev.totalCoreValuesWeightedRating ?? 0).toFixed(2)}</td>
+                  <td className="p-3 font-black text-hdi-red text-sm">{(ev.finalRating ?? 0).toFixed(2)}</td>
                   <td className="p-3">
                     <span className="px-2 py-0.5 rounded font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[10px]">
-                      {ev.ratingClassification}
+                      {ev.ratingClassification || '—'}
                     </span>
                   </td>
-                  <td className="p-3 font-semibold uppercase text-[10px] text-slate-500 dark:text-slate-400">{ev.status.replace('_', ' ')}</td>
+                  <td className="p-3 font-semibold uppercase text-[10px] text-slate-500 dark:text-slate-400">{(ev.status || '').replace(/_/g, ' ')}</td>
                 </tr>
               ))}
             </tbody>
@@ -217,17 +215,36 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({ evaluations, depar
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-              {filteredEvaluations.map((ev) => 
-                ev.developmentPlan.learningNeeds.map((need) => (
-                  <tr key={need.id} className="hover:bg-slate-50 dark:hover:bg-slate-750/50">
-                    <td className="p-3 font-bold text-slate-900 dark:text-white">{ev.employeeName}</td>
-                    <td className="p-3 text-slate-600 dark:text-slate-300">{ev.departmentName}</td>
-                    <td className="p-3 font-semibold text-brand-700 dark:text-brand-300">{need.program}</td>
-                    <td className="p-3 text-slate-500 dark:text-slate-400">{need.targetDate}</td>
-                    <td className="p-3 text-slate-600 dark:text-slate-300">{need.responsiblePerson}</td>
+              {(() => {
+                const trainingRows = filteredEvaluations.flatMap((ev) =>
+                  (ev.developmentPlan?.learningNeeds || []).map((need, idx) => ({
+                    key: need?.id || `${ev.id}_${idx}`,
+                    employeeName: ev.employeeName,
+                    departmentName: ev.departmentName,
+                    program: need?.program || '—',
+                    targetDate: need?.targetDate || '—',
+                    responsiblePerson: need?.responsiblePerson || '—',
+                  }))
+                );
+                if (trainingRows.length === 0) {
+                  return (
+                    <tr>
+                      <td colSpan={5} className="p-8 text-center text-slate-400">
+                        No training &amp; development needs recorded yet.
+                      </td>
+                    </tr>
+                  );
+                }
+                return trainingRows.map((row) => (
+                  <tr key={row.key} className="hover:bg-slate-50 dark:hover:bg-slate-750/50">
+                    <td className="p-3 font-bold text-slate-900 dark:text-white">{row.employeeName}</td>
+                    <td className="p-3 text-slate-600 dark:text-slate-300">{row.departmentName}</td>
+                    <td className="p-3 font-semibold text-brand-700 dark:text-brand-300">{row.program}</td>
+                    <td className="p-3 text-slate-500 dark:text-slate-400">{row.targetDate}</td>
+                    <td className="p-3 text-slate-600 dark:text-slate-300">{row.responsiblePerson}</td>
                   </tr>
-                ))
-              )}
+                ));
+              })()}
             </tbody>
           </table>
         )}
@@ -245,18 +262,26 @@ export const ReportsCenter: React.FC<ReportsCenterProps> = ({ evaluations, depar
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-              {filteredEvaluations.map((ev) => (
-                <tr key={ev.id} className="hover:bg-slate-50 dark:hover:bg-slate-750/50">
-                  <td className="p-3 font-bold text-slate-900 dark:text-white">{ev.employeeName}</td>
-                  <td className="p-3 text-slate-600 dark:text-slate-300">{ev.departmentName}</td>
-                  <td className="p-3 font-bold text-hdi-red">{ev.finalRating.toFixed(2)}</td>
-                  <td className="p-3 font-extrabold uppercase text-purple-700 dark:text-purple-300">
-                    {ev.personnelAction.actionType.replace('_', ' ')}
+              {filteredEvaluations.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-400">
+                    No personnel action recommendations recorded yet.
                   </td>
-                  <td className="p-3 text-slate-600 dark:text-slate-300">{ev.personnelAction.newPosition || 'N/A'}</td>
-                  <td className="p-3 text-slate-500 dark:text-slate-400">{ev.personnelAction.effectiveDate || 'N/A'}</td>
                 </tr>
-              ))}
+              ) : (
+                filteredEvaluations.map((ev) => (
+                  <tr key={ev.id} className="hover:bg-slate-50 dark:hover:bg-slate-750/50">
+                    <td className="p-3 font-bold text-slate-900 dark:text-white">{ev.employeeName}</td>
+                    <td className="p-3 text-slate-600 dark:text-slate-300">{ev.departmentName}</td>
+                    <td className="p-3 font-bold text-hdi-red">{(ev.finalRating ?? 0).toFixed(2)}</td>
+                    <td className="p-3 font-extrabold uppercase text-purple-700 dark:text-purple-300">
+                      {(ev.personnelAction?.actionType || 'none').replace(/_/g, ' ')}
+                    </td>
+                    <td className="p-3 text-slate-600 dark:text-slate-300">{ev.personnelAction?.newPosition || 'N/A'}</td>
+                    <td className="p-3 text-slate-500 dark:text-slate-400">{ev.personnelAction?.effectiveDate || 'N/A'}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         )}

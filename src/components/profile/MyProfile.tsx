@@ -355,9 +355,6 @@ export const MyProfile: React.FC<MyProfileProps> = ({ currentUser, users = [], o
             My Profile
           </h1>
         </div>
-        <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400 mt-1 pl-4.5">
-          Manage your personal information, update employment details, and manage security credentials.
-        </p>
       </div>
 
       <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">

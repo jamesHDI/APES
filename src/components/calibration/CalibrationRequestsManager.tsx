@@ -313,18 +313,11 @@ export const CalibrationRequestsManager: React.FC<CalibrationRequestsManagerProp
 
       {/* Header Banner */}
       <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-750 border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <MessageSquare className="w-5 h-5 text-brand-500" />
-            <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
-              {isDeptHead ? "Department Calibration Requests" : "Calibration POD Review & Weight Rebalancing"}
-            </h2>
-          </div>
-          <p className="text-xs text-slate-500 mt-1">
-            {isDeptHead
-              ? "Review and act on calibration requests submitted by your department employees."
-              : "Review calibration requests accepted by Department Heads and adjust live evaluation form weights."}
-          </p>
+        <div className="flex items-center gap-2">
+          <MessageSquare className="w-5 h-5 text-brand-500" />
+          <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+            {isDeptHead ? "Department Calibration Requests" : "Calibration POD Review & Weight Rebalancing"}
+          </h2>
         </div>
       </div>
 

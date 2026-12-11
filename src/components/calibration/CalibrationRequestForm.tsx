@@ -166,14 +166,9 @@ export const CalibrationRequestForm: React.FC<CalibrationRequestFormProps> = ({ 
 
       {/* Header Panel */}
       <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-750 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
-        <div>
-          <div className="flex items-center gap-2">
-            <MessageSquare className="w-5 h-5 text-brand-500" />
-            <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">Calibration Requests</h2>
-          </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Request an adjustment or review for specific KPIs, weights, or standards on your deployed evaluation form.
-          </p>
+        <div className="flex items-center gap-2">
+          <MessageSquare className="w-5 h-5 text-brand-500" />
+          <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">Calibration Requests</h2>
         </div>
         <button 
           onClick={() => {

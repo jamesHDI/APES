@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { User, Notification } from '../../types';
-import { isSupabaseConfigured } from '../../services/supabaseClient';
 import {
   Bell,
   Moon,
@@ -136,18 +135,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
           </div>
 
-          {/* Right: Sync + Dark Mode + Notifications + User */}
+          {/* Right: Dark Mode + Notifications + User */}
           <div className="flex items-center gap-1">
-
-            {/* Cloud Sync Status Badge */}
-            <div className={`hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-colors ${
-              isSupabaseConfigured
-                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200/60 dark:border-emerald-800/40 text-emerald-700 dark:text-emerald-400'
-                : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-            }`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${isSupabaseConfigured ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
-              <span>{isSupabaseConfigured ? 'Cloud Sync' : 'Offline'}</span>
-            </div>
 
             {/* Dark / Light Mode Toggle */}
             <button

@@ -14,7 +14,6 @@ import {
   Shield,
   Briefcase,
   Building,
-  Sparkles,
   HelpCircle,
   Reply
 } from "lucide-react";
@@ -358,15 +357,9 @@ export const MessengerModal: React.FC<MessengerModalProps> = ({
               <MessageSquare className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                HDI Hive Messenger & Concerns Desk
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/60 text-[#E96B1A] dark:text-orange-400">
-                  Universal Access
-                </span>
+              <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                HDI Hive Messenger &amp; Concerns Desk
               </h2>
-              <p className="text-xs text-slate-500">
-                Direct messaging, evaluation inquiries, and concern routing for all registered employees.
-              </p>
             </div>
           </div>
 
@@ -551,11 +544,9 @@ export const MessengerModal: React.FC<MessengerModalProps> = ({
                     <ArrowLeft className="w-5 h-5" />
                   </button>
                   <div>
-                    <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-[#E96B1A]" />
+                    <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
                       Compose Direct Message or Official Concern
                     </h3>
-                    <p className="text-xs text-slate-500">Send an inquiry or formal concern to any registered colleague or supervisor.</p>
                   </div>
                 </div>
 

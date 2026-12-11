@@ -489,9 +489,6 @@ export const EmployeeManagement: React.FC<EmployeeManagementProps> = ({
         <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Employee Directory & User Management</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Manage personnel profiles, position assignments, role permissions, and access credentials.
-            </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">

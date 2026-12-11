@@ -280,7 +280,7 @@ export const App: React.FC = () => {
   const pendingTemplateCount = useMemo(() => {
     if (!currentUser) return 0;
     if (currentUser.role === 'pod' || currentUser.role === 'hr_admin' || currentUser.role === 'system_admin') {
-      return templates.filter(t => t.status === 'submitted_to_pod' || t.status === 'resubmitted_to_pod' || t.status === 'is_approved').length;
+      return templates.filter(t => t.status === 'submitted_to_pod' || t.status === 'resubmitted_to_pod' || t.status === 'is_approved' || t.status === 'pod_review').length;
     }
     return templates.filter(t => {
       const isIS = checkIsISForTemplate(currentUser, t, users);
@@ -1159,6 +1159,33 @@ export const App: React.FC = () => {
     setUsers(updatedUsers);
     saveUsers(updatedUsers);
 
+    // Sync cached supervisor fields on all templates owned by this user so DB & UI stay consistent
+    const nextSupId = updatedUser.immediateSuperiorId || updatedUser.immediateSupervisorId || undefined;
+    const nextSupName = updatedUser.immediateSuperiorName || updatedUser.immediateSupervisorName || undefined;
+    if (nextSupId || nextSupName) {
+      const changedTemplates: EvaluationTemplate[] = [];
+      const syncedTemplates = templates.map(t => {
+        if (!checkIsTemplateOwner(updatedUser, t)) return t;
+        if (t.immediateSupervisorId === nextSupId && t.immediateSupervisorName === nextSupName) return t;
+        const nextT: EvaluationTemplate = {
+          ...t,
+          immediateSupervisorId: nextSupId,
+          immediateSupervisorName: nextSupName,
+        };
+        changedTemplates.push(nextT);
+        return nextT;
+      });
+      if (changedTemplates.length > 0) {
+        setTemplates(syncedTemplates);
+        saveTemplates(syncedTemplates);
+        if (isSupabaseConfigured) {
+          for (const ct of changedTemplates) {
+            saveEvaluationTemplateToSupabase(ct).catch(() => {});
+          }
+        }
+      }
+    }
+
     if (isSupabaseConfigured) {
       const saveRes = await saveEmployeeToSupabaseDetailed(updatedUser, prevEmail);
       if (saveRes.success) {
@@ -1493,6 +1520,8 @@ export const App: React.FC = () => {
             currentUser={currentUser}
             evaluations={evaluations}
             departments={departments}
+            templates={templates}
+            allUsers={users}
             onOpenEvaluation={handleOpenEvaluation}
             onOpenReports={() => handleSelectTab('reports')}
             onOpenWorkflowMonitoring={() => handleSelectTab('workflow_monitoring')}

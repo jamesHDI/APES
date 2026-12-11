@@ -488,9 +488,6 @@ export const EvaluationDeploymentManager: React.FC<EvaluationDeploymentManagerPr
         <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Enterprise Evaluation Deployment & Cycle Management</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-2xl">
-              Deploy performance evaluation campaigns to employees, departments, or entire organization.
-            </p>
           </div>
 
           <button onClick={() => setIsModalOpen(true)} className="btn btn-primary btn-sm shrink-0">

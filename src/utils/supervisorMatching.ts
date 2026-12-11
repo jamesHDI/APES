@@ -181,6 +181,93 @@ export const checkIsTemplateOwner = (currentUser?: User | null, template?: Evalu
 };
 
 /**
+ * Finds the live User profile record for the owner (target employee or creator) of a template.
+ */
+export const findTemplateOwner = (
+  template?: EvaluationTemplate | null,
+  users: User[] = [],
+  currentUser?: User | null
+): User | null => {
+  if (!template) return null;
+
+  // If currentUser owns this template, prefer their latest in-memory profile
+  if (currentUser && checkIsTemplateOwner(currentUser, template)) {
+    const hasProfileSup = Boolean(currentUser.immediateSuperiorId || currentUser.immediateSuperiorName);
+    if (hasProfileSup) return currentUser;
+  }
+
+  const hasTargetFields = Boolean(
+    template.createdForEmployeeId || template.createdForEmployeeNumber || template.createdForEmployeeName
+  );
+
+  const matched = users.find(u => {
+    if (hasTargetFields) {
+      return (
+        matchIds(template.createdForEmployeeId, u.id) ||
+        matchIds(template.createdForEmployeeNumber, u.employeeNumber) ||
+        matchNames(template.createdForEmployeeName, u.name)
+      );
+    }
+    return matchIds(template.createdByUserId, u.id) || matchNames(template.createdByName, u.name);
+  });
+
+  if (matched) return matched;
+  if (currentUser && checkIsTemplateOwner(currentUser, template)) return currentUser;
+  return null;
+};
+
+/**
+ * Resolves the live Immediate Supervisor for a template using the owner's current profile
+ * as the primary source of truth (falling back to cached template fields only if unset).
+ */
+export const resolveLiveSupervisorForTemplate = (
+  template?: EvaluationTemplate | null,
+  users: User[] = [],
+  currentUser?: User | null
+): { id?: string; name?: string; user: User | null } => {
+  if (!template) return { id: undefined, name: undefined, user: null };
+
+  const owner = findTemplateOwner(template, users, currentUser);
+  if (owner) {
+    const hasExplicitProfileSup = Boolean(
+      (owner.immediateSuperiorId && owner.immediateSuperiorId.trim()) ||
+      (owner.immediateSuperiorName && owner.immediateSuperiorName.trim())
+    );
+    const resolvedUser = resolveSupervisorForUser(owner, users);
+
+    if (hasExplicitProfileSup) {
+      return {
+        id: resolvedUser?.id || owner.immediateSuperiorId || undefined,
+        name: resolvedUser?.name || owner.immediateSuperiorName || undefined,
+        user: resolvedUser,
+      };
+    }
+
+    if (resolvedUser) {
+      return {
+        id: resolvedUser.id,
+        name: resolvedUser.name,
+        user: resolvedUser,
+      };
+    }
+  }
+
+  // Fallback to cached template fields only when owner has no profile supervisor
+  const cachedUser = users.find(
+    u =>
+      (template.immediateSupervisorId && matchIds(template.immediateSupervisorId, u.id)) ||
+      (template.immediateSupervisorId && matchIds(template.immediateSupervisorId, u.employeeNumber)) ||
+      (template.immediateSupervisorName && matchNames(template.immediateSupervisorName, u.name))
+  ) || null;
+
+  return {
+    id: cachedUser?.id || template.immediateSupervisorId || undefined,
+    name: cachedUser?.name || template.immediateSupervisorName || undefined,
+    user: cachedUser,
+  };
+};
+
+/**
  * Checks whether currentUser is the Immediate Supervisor (IS) for a given template.
  */
 export const checkIsISForTemplate = (
@@ -200,13 +287,48 @@ export const checkIsISForTemplate = (
   const curEmpNo = currentUser.employeeNumber;
   const curName = currentUser.name;
 
-  // 1. Direct match on template immediateSupervisor fields
+  // 1. Live target employee profile is the single source of truth when configured
+  const targetUser = findTemplateOwner(template, users);
+  if (targetUser) {
+    const hasExplicitProfileSup = Boolean(
+      (targetUser.immediateSuperiorId && targetUser.immediateSuperiorId.trim()) ||
+      (targetUser.immediateSuperiorName && targetUser.immediateSuperiorName.trim())
+    );
+
+    if (hasExplicitProfileSup) {
+      const matchesExplicitProfile =
+        matchIds(targetUser.immediateSuperiorId, curId) ||
+        (curAuthId && matchIds(targetUser.immediateSuperiorId, curAuthId)) ||
+        matchIds(targetUser.immediateSuperiorId, curEmpNo) ||
+        matchNames(targetUser.immediateSuperiorName, curName);
+
+      if (matchesExplicitProfile) return true;
+
+      // Also check if resolved supervisor record matches currentUser (handles alias IDs)
+      const resolvedSup = resolveSupervisorForUser(targetUser, users);
+      if (
+        resolvedSup &&
+        (matchIds(resolvedSup.id, curId) ||
+          (curAuthId && matchIds(resolvedSup.id, curAuthId)) ||
+          matchIds(resolvedSup.employeeNumber, curEmpNo) ||
+          matchNames(resolvedSup.name, curName))
+      ) {
+        return true;
+      }
+
+      // Target employee has an explicit supervisor in their live profile and it is NOT currentUser.
+      // Do NOT fall through to stale template.immediateSupervisorId / immediateSupervisorName.
+      return false;
+    }
+  }
+
+  // 2. Fallback: Direct match on template immediateSupervisor fields (only if owner has no profile supervisor)
   if (matchIds(template.immediateSupervisorId, curId)) return true;
   if (curAuthId && matchIds(template.immediateSupervisorId, curAuthId)) return true;
   if (matchIds(template.immediateSupervisorId, curEmpNo)) return true;
   if (matchNames(template.immediateSupervisorName, curName)) return true;
 
-  // 2. Direct report lookup: check if the template belongs to any direct report of currentUser
+  // 3. Direct report lookup: check if the template belongs to any direct report of currentUser
   const myReports = users.filter(u => {
     if (u.id === curId || (curAuthId && u.id === curAuthId)) return false;
     return (
@@ -232,29 +354,7 @@ export const checkIsISForTemplate = (
 
   if (isDirectReportTemplate) return true;
 
-  // 3. Target employee record check in users list
-  const targetUser = users.find(u => {
-    if (template.createdForEmployeeId || template.createdForEmployeeNumber || template.createdForEmployeeName) {
-      return (
-        matchIds(template.createdForEmployeeId, u.id) ||
-        matchIds(template.createdForEmployeeNumber, u.employeeNumber) ||
-        matchNames(template.createdForEmployeeName, u.name)
-      );
-    }
-    return matchIds(template.createdByUserId, u.id) || matchNames(template.createdByName, u.name);
-  });
-
-  if (targetUser) {
-    const isISOfTarget =
-      matchIds(targetUser.immediateSuperiorId, curId) ||
-      (curAuthId && matchIds(targetUser.immediateSuperiorId, curAuthId)) ||
-      matchIds(targetUser.immediateSuperiorId, curEmpNo) ||
-      matchNames(targetUser.immediateSuperiorName, curName);
-
-    if (isISOfTarget) return true;
-  }
-
-  // 4. Department Head match: department head can review templates in their department
+  // 4. Department Head match: department head can review templates in their department when no explicit IS is set
   if (
     currentUser.role === 'dept_head' &&
     currentUser.departmentName &&
@@ -271,8 +371,8 @@ export const checkIsISForTemplate = (
     }
     // Also if target employee is a Dept Head whose supervisor is Brandon Chia
     if (targetUser && (targetUser.role === 'dept_head' || targetUser.isDepartmentHead)) {
-      const isSupervisorOfDeptHead = 
-        !targetUser.immediateSuperiorName || 
+      const isSupervisorOfDeptHead =
+        !targetUser.immediateSuperiorName ||
         matchNames(targetUser.immediateSuperiorName, 'Brandon Chia') ||
         matchNames(targetUser.immediateSuperiorName, curName);
       if (isSupervisorOfDeptHead) return true;

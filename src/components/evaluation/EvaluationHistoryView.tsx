@@ -214,9 +214,6 @@ export const EvaluationHistoryView: React.FC<EvaluationHistoryViewProps> = ({
             <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Official Scorecard Archive</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-2xl">
-                  Immutable official record. This document cannot be modified.
-                </p>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -250,9 +247,6 @@ export const EvaluationHistoryView: React.FC<EvaluationHistoryViewProps> = ({
         <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Evaluation History & Audit Trail</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-2xl">
-              Permanent immutable record of every evaluation submission. Confidential and tamper-proof.
-            </p>
           </div>
           <div className="relative shrink-0">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />

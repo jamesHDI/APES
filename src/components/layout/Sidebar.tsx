@@ -84,126 +84,111 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (currentRole === 'employee') {
       items = [
         ...common,
+        { id: 'my_template', label: 'My Template', icon: SlidersHorizontal },
+        { id: 'calibration_request', label: 'Calibration', icon: MessageSquare },
+        { id: 'my_history', label: 'History', icon: History },
         { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
-        { id: 'my_template', label: 'My Evaluation Template', icon: SlidersHorizontal },
-        { id: 'calibration_request', label: 'Calibration Request', icon: MessageSquare },
-        { id: 'my_history', label: 'Evaluation History', icon: History },
-        { id: 'my_profile', label: 'My Profile', icon: UserCircle },
       ];
     } else if (currentRole === 'supervisor') {
       items = [
         ...common,
-        { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
-        { id: 'my_template', label: 'My Evaluation Template', icon: SlidersHorizontal },
-        { id: 'template_builder', label: 'Team Template Reviews', icon: Layers, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
+        { id: 'template_builder', label: 'Templates', icon: Layers, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
         { id: 'reports', label: 'Reports', icon: BarChart3 },
-        { id: 'my_history', label: 'Evaluation History', icon: History },
-        { id: 'my_profile', label: 'My Profile', icon: UserCircle },
+        { id: 'my_history', label: 'History', icon: History },
+        { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
       ];
     } else if (currentRole === 'dept_head') {
       items = [
         ...common,
-        { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
-        { id: 'my_template', label: 'My Evaluation Template', icon: SlidersHorizontal },
-        { id: 'template_builder', label: 'Dept Template Reviews', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
-        { id: 'calibration_requests', label: 'Calibration Requests', icon: MessageSquare },
+        { id: 'template_builder', label: 'Templates', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
+        { id: 'calibration_requests', label: 'Calibration', icon: MessageSquare },
         { id: 'reports', label: 'Reports', icon: BarChart3 },
-        { id: 'my_history', label: 'Evaluation History', icon: History },
-        { id: 'my_profile', label: 'My Profile', icon: UserCircle },
+        { id: 'my_history', label: 'History', icon: History },
+        { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
       ];
     } else if (currentRole === 'president') {
       items = [
         ...common,
+        { id: 'template_builder', label: 'Templates', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
+        { id: 'reports', label: 'Reports', icon: BarChart3 },
+        { id: 'my_history', label: 'History', icon: History },
         { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
-        { id: 'template_builder', label: 'Template Reviews', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
-        { id: 'reports', label: 'Executive Reports', icon: BarChart3 },
-        { id: 'my_history', label: 'Evaluation History', icon: History },
-        { id: 'my_profile', label: 'My Profile', icon: UserCircle },
       ];
     } else if (currentRole === 'pod') {
       items = [
         ...common,
         {
           id: 'management',
-          label: 'People Management',
+          label: 'People',
           icon: Users,
           children: [
-            { id: 'employee_mgmt', label: 'Employee Directory', icon: Users },
+            { id: 'employee_mgmt', label: 'Employees', icon: Users },
             { id: 'dept_mgmt', label: 'Departments', icon: Building2 },
             { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
           ],
         },
         {
           id: 'config',
-          label: 'System Configuration',
+          label: 'Evaluations',
           icon: Settings,
           children: [
-            { id: 'workflow_monitoring', label: 'Workflow Monitoring', icon: GitBranch },
-            { id: 'evaluation_deployment', label: 'Evaluation Deployment', icon: Rocket },
-            { id: 'template_builder', label: 'Evaluation Templates', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
-            { id: 'calibration_pod_review', label: 'Calibration Review', icon: MessageSquare },
-            { id: 'admin_panel', label: 'Users, Roles & Config', icon: Settings },
+            { id: 'evaluation_deployment', label: 'Deployment', icon: Rocket },
+            { id: 'template_builder', label: 'Templates', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
+            { id: 'calibration_pod_review', label: 'Calibration', icon: MessageSquare },
           ],
         },
-        { id: 'my_history', label: 'Evaluation History', icon: History },
-        { id: 'reports', label: 'Audit & Reports', icon: BarChart3 },
-        { id: 'my_profile', label: 'My Profile', icon: UserCircle },
+        { id: 'my_history', label: 'History', icon: History },
+        { id: 'reports', label: 'Reports', icon: BarChart3 },
       ];
     } else if (currentRole === 'hr_admin') {
       items = [
         ...common,
         {
           id: 'management',
-          label: 'Employee Management',
+          label: 'People',
           icon: Users,
           children: [
-            { id: 'employee_mgmt', label: 'Employee Directory', icon: Users },
+            { id: 'employee_mgmt', label: 'Employees', icon: Users },
             { id: 'dept_mgmt', label: 'Departments', icon: Building2 },
             { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
           ],
         },
         {
           id: 'config',
-          label: 'Configuration',
+          label: 'Evaluations',
           icon: Settings,
           children: [
-            { id: 'workflow_monitoring', label: 'Workflow Monitoring', icon: GitBranch },
-            { id: 'evaluation_deployment', label: 'Evaluation Deployment', icon: Rocket },
-            { id: 'template_builder', label: 'Evaluation Templates', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
-            { id: 'admin_panel', label: 'Evaluation Cycles', icon: Settings },
+            { id: 'evaluation_deployment', label: 'Deployment', icon: Rocket },
+            { id: 'template_builder', label: 'Templates', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
           ],
         },
-        { id: 'my_history', label: 'Evaluation History', icon: History },
-        { id: 'reports', label: 'HR Reports', icon: BarChart3 },
-        { id: 'my_profile', label: 'My Profile', icon: UserCircle },
+        { id: 'my_history', label: 'History', icon: History },
+        { id: 'reports', label: 'Reports', icon: BarChart3 },
       ];
     } else if (currentRole === 'system_admin') {
       items = [
         { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
         {
           id: 'management',
-          label: 'User Management',
+          label: 'People',
           icon: Users,
           children: [
-            { id: 'employee_mgmt', label: 'Employee Directory', icon: Users },
+            { id: 'employee_mgmt', label: 'Employees', icon: Users },
             { id: 'dept_mgmt', label: 'Departments', icon: Building2 },
             { id: 'org_hierarchy', label: 'Org Chart', icon: GitBranch },
           ],
         },
         {
           id: 'config',
-          label: 'System Configuration',
+          label: 'Evaluations',
           icon: Settings,
           children: [
-            { id: 'workflow_monitoring', label: 'Workflow Monitoring', icon: GitBranch },
-            { id: 'evaluation_deployment', label: 'Evaluation Deployment', icon: Rocket },
-            { id: 'template_builder', label: 'Evaluation Templates', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
-            { id: 'admin_panel', label: 'Users, Roles & Config', icon: Settings },
+            { id: 'evaluation_deployment', label: 'Deployment', icon: Rocket },
+            { id: 'template_builder', label: 'Templates', icon: SlidersHorizontal, badge: pendingTemplateCount > 0 ? pendingTemplateCount : undefined },
           ],
         },
-        { id: 'my_history', label: 'Evaluation History', icon: History },
-        { id: 'reports', label: 'Audit & Reports', icon: BarChart3 },
-        { id: 'my_profile', label: 'My Profile', icon: UserCircle },
+        { id: 'my_history', label: 'History', icon: History },
+        { id: 'reports', label: 'Reports', icon: BarChart3 },
       ];
     } else {
       items = common;

@@ -6,14 +6,14 @@ import { triggerTemplateWorkflowNotification } from '../../services/notification
 import { generateUuid, saveEvaluationTemplateToSupabase } from '../../services/supabaseService';
 import { createDraftEvaluationInMemory, getStoredTemplates, saveTemplates } from '../../services/storage';
 import { PrintableScorecard } from '../evaluation/PrintableScorecard';
-import { checkIsISForTemplate, checkIsTemplateOwner, matchNames, matchIds, resolveSupervisorForUser } from '../../utils/supervisorMatching';
-import { 
+import { checkIsISForTemplate, checkIsTemplateOwner, matchNames, matchIds, resolveSupervisorForUser, resolveLiveSupervisorForTemplate } from '../../utils/supervisorMatching';
+import {
   Plus,
   Trash2,
-  Save, 
-  CheckCircle2, 
-  Building2, 
-  Layers, 
+  Save,
+  CheckCircle2,
+  Building2,
+  Layers,
   Award,
   Sparkles,
   AlertTriangle,
@@ -100,33 +100,33 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
   // Base list of accessible templates
   const allAccessibleTemplates = isEmployeeMode
     ? allTemplates.filter(t => {
-        if (t.status === 'draft') return checkIsTemplateOwnerLocal(t);
-        return (
-          checkIsTemplateOwnerLocal(t) ||
-          !t.departmentId ||
-          t.departmentId === currentUser?.departmentId ||
-          (t.departmentName && currentUser?.departmentName && t.departmentName.trim().toLowerCase() === currentUser.departmentName.trim().toLowerCase())
-        );
-      })
+      if (t.status === 'draft') return checkIsTemplateOwnerLocal(t);
+      return (
+        checkIsTemplateOwnerLocal(t) ||
+        !t.departmentId ||
+        t.departmentId === currentUser?.departmentId ||
+        (t.departmentName && currentUser?.departmentName && t.departmentName.trim().toLowerCase() === currentUser.departmentName.trim().toLowerCase())
+      );
+    })
     : isPOD
-    ? allTemplates
-    : isReviewerRole
-    ? allTemplates.filter(t => {
-        if (t.status === 'draft') return checkIsTemplateOwnerLocal(t);
-        return (
-          checkIsISForTemplateLocal(t) ||
-          checkIsTemplateOwnerLocal(t) ||
-          (isDeptHead && (
-            !t.departmentId || 
-            t.departmentId === currentUser?.departmentId ||
-            (t.departmentName && currentUser?.departmentName && t.departmentName.trim().toLowerCase() === currentUser.departmentName.trim().toLowerCase())
-          ))
-        );
-      })
-    : allTemplates;
+      ? allTemplates
+      : isReviewerRole
+        ? allTemplates.filter(t => {
+          if (t.status === 'draft') return checkIsTemplateOwnerLocal(t);
+          return (
+            checkIsISForTemplateLocal(t) ||
+            checkIsTemplateOwnerLocal(t) ||
+            (isDeptHead && (
+              !t.departmentId ||
+              t.departmentId === currentUser?.departmentId ||
+              (t.departmentName && currentUser?.departmentName && t.departmentName.trim().toLowerCase() === currentUser.departmentName.trim().toLowerCase())
+            ))
+          );
+        })
+        : allTemplates;
 
-  const safeTemplatesList = allAccessibleTemplates.length > 0 
-    ? allAccessibleTemplates 
+  const safeTemplatesList = allAccessibleTemplates.length > 0
+    ? allAccessibleTemplates
     : [MASTER_SALES_EVALUATION_TEMPLATE];
 
   // ── STRICT SECTION-BASED QUEUES (Mutually Exclusive, Zero Leaks) ─────────────
@@ -269,26 +269,27 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
 
   // Permission Checks: Strict role and target employee separation
   const isTemplateOwner = checkIsTemplateOwnerLocal(activeTemplate);
+  const liveSupervisor = resolveLiveSupervisorForTemplate(activeTemplate, users, currentUser);
 
-  const isAssignedIS = 
+  const isAssignedIS =
     currentUser?.role !== 'employee' &&
     !isTemplateOwner &&
     !isEmployeeMode &&
     (checkIsISForTemplateLocal(activeTemplate) || (currentUser?.role === 'system_admin' && mode === 'supervisor'));
 
-  const isPODApprover = 
-    !isEmployeeMode && 
+  const isPODApprover =
+    !isEmployeeMode &&
     !isTemplateOwner &&
     (currentUser?.role === 'pod' || currentUser?.role === 'hr_admin' || currentUser?.role === 'system_admin');
 
-  const canEdit = 
+  const canEdit =
     workspaceSection !== 'my_history' &&
     workspaceSection !== 'saved_templates' &&
     workspaceSection !== 'deployed' &&
     ((isPOD && activeTemplate?.status !== 'deployed' && !activeTemplate?.isLocked)
-    || (isAssignedIS && (activeTemplate?.status === 'submitted_to_is' || activeTemplate?.status === 'is_review'))
-    || (isTemplateOwner && (!activeTemplate?.status || activeTemplate?.status === 'draft' || activeTemplate?.status === 'returned_by_is' || activeTemplate?.status === 'returned_for_revision' || activeTemplate?.status === 'returned_by_pod'))
-    || (isDeptHead && isTemplateOwner && (!activeTemplate?.status || activeTemplate?.status === 'draft' || activeTemplate?.status === 'returned_for_revision' || activeTemplate?.status === 'returned_by_is')));
+      || (isAssignedIS && (activeTemplate?.status === 'submitted_to_is' || activeTemplate?.status === 'is_review'))
+      || (isTemplateOwner && (!activeTemplate?.status || activeTemplate?.status === 'draft' || activeTemplate?.status === 'returned_by_is' || activeTemplate?.status === 'returned_for_revision' || activeTemplate?.status === 'returned_by_pod'))
+      || (isDeptHead && isTemplateOwner && (!activeTemplate?.status || activeTemplate?.status === 'draft' || activeTemplate?.status === 'returned_for_revision' || activeTemplate?.status === 'returned_by_is')));
 
   // Ensure active template synchronizes when section changes or when templates update
   useEffect(() => {
@@ -368,11 +369,11 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
         const normalizedStandards = Array.isArray(kpi.standards) && kpi.standards.length > 0
           ? kpi.standards
           : [
-              { rating: 4, label: '4 - Exceeds', description: '' },
-              { rating: 3, label: '3 - Meets', description: '' },
-              { rating: 2, label: '2 - Barely Meets', description: '' },
-              { rating: 1, label: '1 - Did Not Meet', description: '' },
-            ];
+            { rating: 4, label: '4 - Exceeds', description: '' },
+            { rating: 3, label: '3 - Meets', description: '' },
+            { rating: 2, label: '2 - Barely Meets', description: '' },
+            { rating: 1, label: '1 - Did Not Meet', description: '' },
+          ];
         return { ...kpi, weightPercent: committedKpiWeight, standards: normalizedStandards };
       });
 
@@ -423,12 +424,16 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
     }
     setWeightInputs({});
 
+    const resolvedSup = resolveLiveSupervisorForTemplate(templateToSave, users, currentUser);
+
     templateToSave = {
       ...templateToSave,
       status: 'draft',
       createdByUserId: templateToSave.createdByUserId || currentUser?.id,
       createdByName: templateToSave.createdByName || currentUser?.name,
       createdByRole: templateToSave.createdByRole || currentUser?.role,
+      immediateSupervisorId: resolvedSup.id ?? templateToSave.immediateSupervisorId,
+      immediateSupervisorName: resolvedSup.name ?? templateToSave.immediateSupervisorName,
     };
 
     setAllTemplates(prev => [templateToSave, ...prev.filter(t => t.id !== templateToSave.id)]);
@@ -454,22 +459,16 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
       return;
     }
 
-    const matchedSupervisor = 
-      resolveSupervisorForUser(currentUser, users) ||
-      (users || []).find(u => 
-        (baseTmpl.immediateSupervisorId && matchIds(baseTmpl.immediateSupervisorId, u.id)) ||
-        (baseTmpl.immediateSupervisorName && matchNames(baseTmpl.immediateSupervisorName, u.name)) ||
-        (currentUser?.immediateSuperiorName && matchNames(currentUser.immediateSuperiorName, u.name)) ||
-        (currentUser?.immediateSuperiorId && matchIds(currentUser.immediateSuperiorId, u.id))
-      );
+    const liveSup = resolveLiveSupervisorForTemplate(baseTmpl, users, currentUser);
+    const matchedSupervisor = liveSup.user;
 
     const isEmployeeDraft = isEmployeeMode || (currentUser?.role === 'employee');
-    const hasIS = Boolean(matchedSupervisor || baseTmpl.immediateSupervisorId || currentUser?.immediateSuperiorId);
+    const hasIS = Boolean(matchedSupervisor || liveSup.id || liveSup.name);
 
     const targetStatus: TemplateStatus = (isEmployeeDraft && hasIS) ? 'submitted_to_is' : 'submitted_to_pod';
-    const isId = matchedSupervisor?.id || baseTmpl.immediateSupervisorId || currentUser?.immediateSuperiorId;
+    const isId = matchedSupervisor?.id || liveSup.id;
     const isName = (targetStatus === 'submitted_to_is')
-      ? (matchedSupervisor?.name || baseTmpl.immediateSupervisorName || currentUser?.immediateSuperiorName || 'Immediate Supervisor')
+      ? (matchedSupervisor?.name || liveSup.name || 'Immediate Supervisor')
       : 'People Operations (POD)';
     const isRole = matchedSupervisor?.role || 'supervisor';
 
@@ -1129,11 +1128,11 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
         const currentStandards = Array.isArray(kpi.standards) && kpi.standards.length > 0
           ? [...kpi.standards]
           : [
-              { rating: 4, label: '4 - Exceeds', description: '' },
-              { rating: 3, label: '3 - Meets', description: '' },
-              { rating: 2, label: '2 - Barely Meets', description: '' },
-              { rating: 1, label: '1 - Did Not Meet', description: '' },
-            ];
+            { rating: 4, label: '4 - Exceeds', description: '' },
+            { rating: 3, label: '3 - Meets', description: '' },
+            { rating: 2, label: '2 - Barely Meets', description: '' },
+            { rating: 1, label: '1 - Did Not Meet', description: '' },
+          ];
         currentStandards[standardIndex] = {
           ...currentStandards[standardIndex],
           [field]: value
@@ -1348,24 +1347,15 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
 
       {/* ── HEADER BANNER (CLEAN & SLEEK) ────────────────────────────────────── */}
       <div className="p-5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
-        <div>
-          <div className="flex items-center space-x-2">
-            <Layers className="w-5 h-5 text-[#E96B1A]" />
-            <h2 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
-              {isEmployeeMode 
-                ? 'My Evaluation Scorecard' 
-                : isSupervisorRole 
+        <div className="flex items-center space-x-2">
+          <Layers className="w-5 h-5 text-[#E96B1A]" />
+          <h2 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+            {isEmployeeMode
+              ? 'My Evaluation Scorecard'
+              : isSupervisorRole
                 ? 'Evaluation Template Reviews'
                 : 'Evaluation Templates Workspace'}
-            </h2>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {isEmployeeMode
-              ? 'Draft your personalized performance scorecard and submit to your Immediate Supervisor.'
-              : isSupervisorRole
-              ? 'Review, calibrate weights, and approve team scorecards.'
-              : 'Create, review, and govern company evaluation scorecard templates.'}
-          </p>
+          </h2>
         </div>
 
         {canCreate && (
@@ -1382,7 +1372,7 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
       {/* ── TOP SEGMENTED WORKSPACE QUEUES NAVIGATION (LIGHTWEIGHT & INTUITIVE) ─ */}
       <div className="bg-white dark:bg-slate-800 rounded-2xl p-2.5 border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col gap-2">
         <div className="flex items-center gap-2 overflow-x-auto w-full pb-1 sm:pb-0 flex-wrap">
-          
+
           {/* GROUP 1: MY WORK */}
           <div className="flex items-center bg-slate-100 dark:bg-slate-750 p-1 rounded-xl gap-1 shrink-0">
             <span className="text-[10px] font-black uppercase text-slate-400 px-2 select-none">
@@ -1395,17 +1385,15 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                 setWorkspaceSection('drafts');
                 setMobileTab('list');
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                workspaceSection === 'drafts'
-                  ? 'bg-amber-500 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-              }`}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${workspaceSection === 'drafts'
+                ? 'bg-amber-500 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
             >
               <FileEdit className="w-3.5 h-3.5" />
               <span>Drafts</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                workspaceSection === 'drafts' ? 'bg-amber-600 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-              }`}>
+              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${workspaceSection === 'drafts' ? 'bg-amber-600 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                }`}>
                 {draftsCount}
               </span>
             </button>
@@ -1416,17 +1404,15 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                 setWorkspaceSection('saved_templates');
                 setMobileTab('list');
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                workspaceSection === 'saved_templates'
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-              }`}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${workspaceSection === 'saved_templates'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
             >
               <Bookmark className="w-3.5 h-3.5" />
               <span>My Saved Templates</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                workspaceSection === 'saved_templates' ? 'bg-blue-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-              }`}>
+              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${workspaceSection === 'saved_templates' ? 'bg-blue-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                }`}>
                 {savedTemplatesCount}
               </span>
             </button>
@@ -1438,17 +1424,15 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                   setWorkspaceSection('returned');
                   setMobileTab('list');
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  workspaceSection === 'returned'
-                    ? 'bg-rose-600 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${workspaceSection === 'returned'
+                  ? 'bg-rose-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Returned</span>
-                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                  workspaceSection === 'returned' ? 'bg-rose-700 text-white' : 'bg-rose-100 text-rose-800'
-                }`}>
+                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${workspaceSection === 'returned' ? 'bg-rose-700 text-white' : 'bg-rose-100 text-rose-800'
+                  }`}>
                   {returnedCount}
                 </span>
               </button>
@@ -1469,18 +1453,16 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                     setWorkspaceSection('pending_is');
                     setMobileTab('list');
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                    workspaceSection === 'pending_is'
-                      ? 'bg-amber-600 text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                  }`}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${workspaceSection === 'pending_is'
+                    ? 'bg-amber-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
                 >
                   <UserCheck className="w-3.5 h-3.5" />
                   <span>Pending IS</span>
                   {pendingISCount > 0 && (
-                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                      workspaceSection === 'pending_is' ? 'bg-amber-700 text-white' : 'bg-amber-500 text-white'
-                    }`}>
+                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${workspaceSection === 'pending_is' ? 'bg-amber-700 text-white' : 'bg-amber-500 text-white'
+                      }`}>
                       {pendingISCount}
                     </span>
                   )}
@@ -1494,18 +1476,16 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                     setWorkspaceSection('pending_pod');
                     setMobileTab('list');
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                    workspaceSection === 'pending_pod'
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                  }`}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${workspaceSection === 'pending_pod'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
                   <span>Pending POD</span>
                   {pendingPODCount > 0 && (
-                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                      workspaceSection === 'pending_pod' ? 'bg-indigo-700 text-white' : 'bg-indigo-500 text-white'
-                    }`}>
+                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${workspaceSection === 'pending_pod' ? 'bg-indigo-700 text-white' : 'bg-indigo-500 text-white'
+                      }`}>
                       {pendingPODCount}
                     </span>
                   )}
@@ -1526,17 +1506,15 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                 setWorkspaceSection('my_history');
                 setMobileTab('list');
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                workspaceSection === 'my_history'
-                  ? 'bg-purple-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-              }`}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${workspaceSection === 'my_history'
+                ? 'bg-purple-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
             >
               <History className="w-3.5 h-3.5" />
               <span>My Evaluation History</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                workspaceSection === 'my_history' ? 'bg-purple-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-              }`}>
+              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${workspaceSection === 'my_history' ? 'bg-purple-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                }`}>
                 {myHistoryCount}
               </span>
             </button>
@@ -1547,32 +1525,19 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                 setWorkspaceSection('deployed');
                 setMobileTab('list');
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                workspaceSection === 'deployed'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-              }`}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${workspaceSection === 'deployed'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Deployed</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                workspaceSection === 'deployed' ? 'bg-emerald-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-              }`}>
+              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${workspaceSection === 'deployed' ? 'bg-emerald-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                }`}>
                 {deployedCount}
               </span>
             </button>
           </div>
-        </div>
-
-        {/* Section Context Tagline */}
-        <div className="text-[11px] text-slate-400 font-medium px-1 hidden md:block">
-          {workspaceSection === 'drafts' && 'Unfinished private drafts — edit and submit whenever ready.'}
-          {workspaceSection === 'saved_templates' && 'My Saved Templates — baseline templates ready to clone into a new evaluation scorecard.'}
-          {workspaceSection === 'pending_is' && 'Awaiting Supervisor evaluation & weight calibration.'}
-          {workspaceSection === 'pending_pod' && 'Awaiting People Operations final review & validation.'}
-          {workspaceSection === 'my_history' && 'My Evaluation History — permanent audit trail of submitted, approved, and deployed scorecards.'}
-          {workspaceSection === 'deployed' && 'Organization-wide deployed evaluation campaigns.'}
-          {workspaceSection === 'returned' && 'Returned for adjustments and resubmission.'}
         </div>
       </div>
 
@@ -1581,11 +1546,10 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
         <button
           type="button"
           onClick={() => setMobileTab('list')}
-          className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-            mobileTab === 'list'
-              ? 'bg-white dark:bg-slate-900 text-[#E96B1A] shadow-sm'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
+          className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${mobileTab === 'list'
+            ? 'bg-white dark:bg-slate-900 text-[#E96B1A] shadow-sm'
+            : 'text-slate-600 dark:text-slate-400'
+            }`}
         >
           <Layers className="w-3.5 h-3.5" />
           <span>Queue ({currentSectionTemplates.length})</span>
@@ -1593,11 +1557,10 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
         <button
           type="button"
           onClick={() => setMobileTab('editor')}
-          className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-            mobileTab === 'editor'
-              ? 'bg-white dark:bg-slate-900 text-[#E96B1A] shadow-sm'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
+          className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${mobileTab === 'editor'
+            ? 'bg-white dark:bg-slate-900 text-[#E96B1A] shadow-sm'
+            : 'text-slate-600 dark:text-slate-400'
+            }`}
         >
           <FileEdit className="w-3.5 h-3.5" />
           <span className="truncate max-w-[130px]">{activeTemplate?.title || 'Editor'}</span>
@@ -1606,9 +1569,8 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* ── LEFT SIDEBAR QUEUE LIST ─────────────────────────────────────────── */}
-        <div className={`lg:col-span-4 bg-white dark:bg-slate-800 rounded-2xl p-3.5 border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col lg:h-[calc(100vh-140px)] lg:min-h-[580px] lg:sticky lg:top-4 ${
-          mobileTab === 'editor' ? 'hidden lg:flex' : 'flex'
-        }`}>
+        <div className={`lg:col-span-4 bg-white dark:bg-slate-800 rounded-2xl p-3.5 border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col lg:h-[calc(100vh-140px)] lg:min-h-[580px] lg:sticky lg:top-4 ${mobileTab === 'editor' ? 'hidden lg:flex' : 'flex'
+          }`}>
           {/* Search bar */}
           <div className="space-y-2 mb-3 shrink-0">
             <div className="relative">
@@ -1684,11 +1646,10 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                   <div
                     key={tmpl.id}
                     onClick={() => handleSelectTemplate(tmpl.id)}
-                    className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-orange-50 dark:bg-orange-950/40 border-[#E96B1A] ring-1 ring-[#E96B1A]/30'
-                        : 'bg-slate-50 dark:bg-slate-750 border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                    }`}
+                    className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer ${isSelected
+                      ? 'bg-orange-50 dark:bg-orange-950/40 border-[#E96B1A] ring-1 ring-[#E96B1A]/30'
+                      : 'bg-slate-50 dark:bg-slate-750 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                      }`}
                   >
                     <div className="flex items-center justify-between gap-1 flex-wrap">
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -1750,9 +1711,8 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
         </div>
 
         {/* ── RIGHT DETAILS & EDITOR FORM ────────────────────────────────────── */}
-        <div className={`lg:col-span-8 space-y-4 ${
-          mobileTab === 'list' ? 'hidden lg:block' : 'block'
-        }`}>
+        <div className={`lg:col-span-8 space-y-4 ${mobileTab === 'list' ? 'hidden lg:block' : 'block'
+          }`}>
           {/* Mobile Back Button */}
           <div className="lg:hidden flex items-center justify-between pb-1">
             <button
@@ -1931,7 +1891,7 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                     {activeTemplate?.isReviewedAt || (activeTemplate?.status === 'submitted_to_is' ? 'Pending Review' : 'Reviewed / Forwarded')}
                   </p>
                   <p className="text-[10px] text-slate-500 mt-0.5">
-                    Reviewer: {activeTemplate?.isReviewerName || activeTemplate?.immediateSupervisorName || 'Assigned Supervisor'}
+                    Reviewer: {activeTemplate?.isReviewerName || liveSupervisor.name || 'Assigned Supervisor'}
                   </p>
                   {activeTemplate?.isRemarks && (
                     <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1 italic">
@@ -1944,13 +1904,13 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                 <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                   <p className="text-[10px] font-bold text-slate-400 uppercase">3. POD Validation & Cycle</p>
                   <p className="font-bold text-slate-800 dark:text-slate-200 mt-0.5">
-                    {activeTemplate?.deploymentCycleName 
-                      ? activeTemplate.deploymentCycleName 
-                      : activeTemplate?.deployedAt 
-                      ? `Deployed ${activeTemplate.deployedAt.substring(0, 10)}` 
-                      : activeTemplate?.status === 'deployed' 
-                      ? 'Active Deployed' 
-                      : 'Pending POD Validation'}
+                    {activeTemplate?.deploymentCycleName
+                      ? activeTemplate.deploymentCycleName
+                      : activeTemplate?.deployedAt
+                        ? `Deployed ${activeTemplate.deployedAt.substring(0, 10)}`
+                        : activeTemplate?.status === 'deployed'
+                          ? 'Active Deployed'
+                          : 'Pending POD Validation'}
                   </p>
                   <p className="text-[10px] text-slate-500 mt-0.5">
                     Validated By: {activeTemplate?.deployedByName || activeTemplate?.podReviewerName || 'People Operations'}
@@ -2050,11 +2010,11 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                   <span>{activeTemplate?.companyName}</span>
                 </>
               )}
-              {activeTemplate?.immediateSupervisorName && (
+              {liveSupervisor.name && (
                 <>
                   <span>•</span>
                   <span className="text-amber-600 dark:text-amber-400 font-semibold">
-                    Supervisor: {activeTemplate?.immediateSupervisorName}
+                    Supervisor: {liveSupervisor.name}
                   </span>
                 </>
               )}
@@ -2065,19 +2025,17 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
           <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             {/* Weight Summary Badges */}
             <div className="flex items-center gap-2 flex-wrap">
-              <div className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                isPart1AKraWeightValid() && isPart1AKpiWeightValid()
-                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                  : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
-              }`}>
+              <div className={`px-2.5 py-1 rounded-lg text-xs font-bold ${isPart1AKraWeightValid() && isPart1AKpiWeightValid()
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                }`}>
                 Part 1A (KRAs): {getKraTotalWeight()}% / {eligibilityWeight}%
               </div>
 
-              <div className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                isCoreValuesValid
-                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                  : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
-              }`}>
+              <div className={`px-2.5 py-1 rounded-lg text-xs font-bold ${isCoreValuesValid
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                }`}>
                 Part 1B (Values): {Number(totalCoreValueWeight.toFixed(2))}% / {activeTemplate?.formulaConfig?.coreValuesWeight || 15}%
               </div>
 
@@ -2303,11 +2261,11 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                       const standards: RatingStandard[] = Array.isArray(kpi.standards) && kpi.standards.length > 0
                         ? kpi.standards
                         : [
-                            { rating: 4, label: '4 - Exceeds', description: '' },
-                            { rating: 3, label: '3 - Meets', description: '' },
-                            { rating: 2, label: '2 - Barely Meets', description: '' },
-                            { rating: 1, label: '1 - Did Not Meet', description: '' },
-                          ];
+                          { rating: 4, label: '4 - Exceeds', description: '' },
+                          { rating: 3, label: '3 - Meets', description: '' },
+                          { rating: 2, label: '2 - Barely Meets', description: '' },
+                          { rating: 1, label: '1 - Did Not Meet', description: '' },
+                        ];
 
                       return (
                         <div key={kpi.id} className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-2.5">
@@ -2541,22 +2499,20 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                 <button
                   type="button"
                   onClick={() => setCreateType('employee')}
-                  className={`flex-1 py-1.5 rounded-lg transition-all ${
-                    createType === 'employee'
-                      ? 'bg-white dark:bg-slate-900 text-[#E96B1A] shadow-sm'
-                      : 'text-slate-500 hover:text-slate-700'
-                  }`}
+                  className={`flex-1 py-1.5 rounded-lg transition-all ${createType === 'employee'
+                    ? 'bg-white dark:bg-slate-900 text-[#E96B1A] shadow-sm'
+                    : 'text-slate-500 hover:text-slate-700'
+                    }`}
                 >
                   Specific Employee
                 </button>
                 <button
                   type="button"
                   onClick={() => setCreateType('department')}
-                  className={`flex-1 py-1.5 rounded-lg transition-all ${
-                    createType === 'department'
-                      ? 'bg-white dark:bg-slate-900 text-[#E96B1A] shadow-sm'
-                      : 'text-slate-500 hover:text-slate-700'
-                  }`}
+                  className={`flex-1 py-1.5 rounded-lg transition-all ${createType === 'department'
+                    ? 'bg-white dark:bg-slate-900 text-[#E96B1A] shadow-sm'
+                    : 'text-slate-500 hover:text-slate-700'
+                    }`}
                 >
                   Department General
                 </button>
@@ -2580,11 +2536,10 @@ export const TemplateBuilder: React.FC<TemplateBuilderProps> = ({
                       <div
                         key={emp.id}
                         onClick={() => setSelectedEmployeeForNewTemplate(emp)}
-                        className={`p-2.5 text-xs cursor-pointer transition-all flex items-center justify-between ${
-                          selectedEmployeeForNewTemplate?.id === emp.id
-                            ? 'bg-orange-50 dark:bg-orange-950/50 border-l-4 border-[#E96B1A]'
-                            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
+                        className={`p-2.5 text-xs cursor-pointer transition-all flex items-center justify-between ${selectedEmployeeForNewTemplate?.id === emp.id
+                          ? 'bg-orange-50 dark:bg-orange-950/50 border-l-4 border-[#E96B1A]'
+                          : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
                       >
                         <div>
                           <p className="font-bold text-slate-900 dark:text-white">{emp.name}</p>

@@ -1,16 +1,6 @@
 import React, { useState } from 'react';
 import { User, Evaluation, EvaluationCycle, Department } from '../../types';
-import {
-  Building2,
-  Users,
-  CheckCircle2,
-  Clock,
-  BarChart3,
-  SlidersHorizontal,
-  ArrowRight,
-  UserCheck,
-  Search,
-} from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { StatusBadge } from '../common/StatusBadge';
 import { isSameDepartment } from '../dashboards/DeptHeadDashboard';
 
@@ -36,159 +26,154 @@ const getGreeting = () => {
 export const HRDashboard: React.FC<HRDashboardProps> = ({
   currentUser,
   evaluations,
-  cycles,
   departments,
   users,
   onOpenEvaluation,
-  onOpenTemplateBuilder,
-  onOpenReports,
-  onSelectTab,
 }) => {
   const [deptFilter, setDeptFilter] = useState('all');
-  const activeCycle = cycles[0];
-  const completedCount = evaluations.filter(
-    (e) => e.status === 'supervisor_completed' || e.status === 'archived',
+
+  const activeEvaluations = evaluations.filter((e) => e.status !== 'superseded');
+  const completedCount = activeEvaluations.filter(
+    (e) => e.status === 'pod_validated' || e.status === 'archived'
   ).length;
-  const pendingCount = evaluations.length - completedCount;
-  const totalAssigned = activeCycle?.totalAssigned ?? 118;
-  const completed = activeCycle?.completedCount ?? 94;
+  const pendingCount = activeEvaluations.length - completedCount;
 
-  const getEmployeeCount = (dept: Department): number => {
-    return users.filter(u => 
-      u.isActive !== false && 
-      u.isApproved !== false && 
-      u.approvalStatus !== 'pending' &&
-      isSameDepartment(u.departmentName || u.departmentId, dept.name || dept.id)
+  const getEmployeeCount = (dept: Department): number =>
+    users.filter(
+      (u) =>
+        u.isActive !== false &&
+        u.isApproved !== false &&
+        u.approvalStatus !== 'pending' &&
+        isSameDepartment(u.departmentName || u.departmentId, dept.name || dept.id)
     ).length;
-  };
 
-  const filteredDepts = deptFilter === 'all'
-    ? departments
-    : departments.filter((d) => d.id === deptFilter);
+  const filteredEvals =
+    deptFilter === 'all'
+      ? activeEvaluations
+      : activeEvaluations.filter((e) => isSameDepartment(e.departmentName || e.departmentId, deptFilter));
 
   return (
-    <div className="space-y-6 pb-12">
-
-      {/* Hero */}
-      <div className="hero-card">
-        <div className="absolute top-0 right-0 w-64 h-full bg-gradient-to-l from-[#FFF4EA] dark:from-transparent to-transparent pointer-events-none rounded-r-2xl" />
-        <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold text-slate-400 uppercase tracking-widest">{getGreeting()}</p>
-            <h2 className="text-xl font-bold mt-0.5 text-slate-900 dark:text-white">{currentUser.name}</h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              HR Administrator &nbsp;·&nbsp; Enterprise Evaluation Operations
-            </p>
-          </div>
-          <button
-            onClick={onOpenReports}
-            className="btn btn-primary btn-sm shrink-0"
-          >
-            <BarChart3 className="w-4 h-4" />
-            HR Reports & Analytics
-          </button>
-        </div>
-      </div>
-
-      {/* Quick Action Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <button
-          onClick={onOpenTemplateBuilder}
-          className="card p-5 flex items-center justify-between text-left hover:border-[#F28C28]/40 hover:shadow-md transition-all group"
-        >
-          <div>
-            <p className="font-bold text-slate-900 dark:text-white text-sm">Manage Evaluation Templates</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Create and edit KPI templates for each department</p>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#E96B1A] transition-colors shrink-0" />
-        </button>
-
-        <button
-          onClick={() => onSelectTab && onSelectTab('pending_approvals')}
-          className="card p-5 flex items-center justify-between text-left hover:border-[#F28C28]/40 hover:shadow-md transition-all group"
-        >
-          <div>
-            <p className="font-bold text-slate-900 dark:text-white text-sm">Pending Account Approvals</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Review and approve new employee registrations</p>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#E96B1A] transition-colors shrink-0" />
-        </button>
-      </div>
-
-      {/* Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="stat-card">
-          <div>
-            <p className="stat-label">Total Assigned</p>
-            <p className="stat-number">{totalAssigned}</p>
-          </div>
-        </div>
-
-        <div className="stat-card">
-          <div>
-            <p className="stat-label">Completed</p>
-            <p className="stat-number text-emerald-600 dark:text-emerald-400">{completed}</p>
-          </div>
-        </div>
-
-        <div className="stat-card">
-          <div>
-            <p className="stat-label">Pending</p>
-            <p className="stat-number text-slate-600 dark:text-slate-400">{totalAssigned - completed}</p>
-          </div>
-        </div>
-
-        <div className="stat-card">
-          <div>
-            <p className="stat-label">Departments</p>
-            <p className="stat-number">{departments.length}</p>
+    <div className="flex flex-col gap-4 lg:h-full lg:overflow-hidden">
+      {/* Compact Header */}
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl px-5 py-3.5 shadow-sm">
+        <div>
+          <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">{getGreeting()}</p>
+          <div className="flex items-center gap-2.5 mt-0.5">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">{currentUser.name}</h2>
+            <span className="text-xs text-slate-500 dark:text-slate-400">HR Admin</span>
           </div>
         </div>
       </div>
 
-      {/* Department Completion Rates */}
-      <div className="card">
-        <div className="p-5 border-b border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h3 className="font-bold text-slate-900 dark:text-white">Evaluation Completion by Department</h3>
-          <select
-            value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
-            className="form-input py-2 text-xs w-48"
-          >
-            <option value="all">All Departments</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>{d.name}</option>
-            ))}
-          </select>
+      {/* Two-Column Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0">
+        {/* LEFT PANEL: Stats + Departments */}
+        <div className="lg:col-span-4 flex flex-col gap-4 min-h-0">
+          <div className="shrink-0 grid grid-cols-2 gap-3">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">In Progress</p>
+              <p className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">{pendingCount}</p>
+            </div>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Completed</p>
+              <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">{completedCount}</p>
+            </div>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Employees</p>
+              <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">{users.length}</p>
+            </div>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Departments</p>
+              <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">{departments.length}</p>
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 flex flex-col bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+            <div className="shrink-0 flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Departments</h3>
+              {deptFilter !== 'all' && (
+                <button
+                  onClick={() => setDeptFilter('all')}
+                  className="text-[11px] font-semibold text-brand-600 dark:text-brand-400"
+                >
+                  Show all
+                </button>
+              )}
+            </div>
+            <div className="space-y-1.5 flex-1 min-h-0 overflow-y-auto pr-1">
+              {departments.map((d) => {
+                const selected = deptFilter === d.name;
+                return (
+                  <button
+                    key={d.id}
+                    onClick={() => setDeptFilter(selected ? 'all' : d.name)}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-colors ${selected
+                        ? 'bg-orange-50 dark:bg-orange-950/40 text-[#E96B1A] font-bold'
+                        : 'bg-slate-50 dark:bg-slate-800/50 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                  >
+                    <span className="truncate">{d.name}</span>
+                    <span className="text-[11px] text-slate-400 shrink-0 ml-2">{getEmployeeCount(d)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
-        <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filteredDepts.map((dept) => {
-            const pct = dept.code === 'SLS' ? 88 : dept.code === 'ITS' ? 92 : dept.code === 'ACC' ? 75 : 82;
-            const barColor = pct >= 90 ? 'from-emerald-500 to-emerald-400' : pct >= 75 ? 'from-brand-500 to-brand-400' : 'from-amber-500 to-amber-400';
-            return (
-              <div key={dept.id} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="font-semibold text-sm text-slate-900 dark:text-white">{dept.name}</span>
-                    <span className="ml-2 text-xs text-slate-400">({dept.code})</span>
-                  </div>
-                  <span className={`text-sm font-black ${pct >= 90 ? 'text-emerald-600' : pct >= 75 ? 'text-brand-600' : 'text-amber-600'}`}>
-                    {pct}%
-                  </span>
-                </div>
-                <div className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full bg-gradient-to-r ${barColor} rounded-full transition-all duration-500`}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-                <p className="text-xs text-slate-400">
-                  Head: {dept.headName} &nbsp;·&nbsp; {getEmployeeCount(dept)} staff
-                </p>
-              </div>
-            );
-          })}
+        {/* RIGHT PANEL: Evaluations */}
+        <div className="lg:col-span-8 flex flex-col min-h-0 lg:h-full bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm gap-3">
+          <div className="shrink-0 flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              {deptFilter === 'all' ? 'All Evaluations' : `${deptFilter} Evaluations`}
+            </h3>
+            <span className="text-xs text-slate-400">{filteredEvals.length}</span>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-slate-100 dark:border-slate-800">
+            <table className="w-full text-xs">
+              <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800/90 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase">
+                <tr>
+                  <th className="px-3.5 py-2.5 text-left">Employee</th>
+                  <th className="px-3.5 py-2.5 text-left">Department</th>
+                  <th className="px-3.5 py-2.5 text-center">Rating</th>
+                  <th className="px-3.5 py-2.5 text-center">Status</th>
+                  <th className="px-3.5 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredEvals.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
+                      No evaluations found.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredEvals.map((ev) => (
+                    <tr key={ev.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="px-3.5 py-2.5 font-semibold text-slate-900 dark:text-white">{ev.employeeName}</td>
+                      <td className="px-3.5 py-2.5 text-slate-500 dark:text-slate-400">{ev.departmentName}</td>
+                      <td className="px-3.5 py-2.5 text-center font-bold text-slate-800 dark:text-slate-200">
+                        {ev.finalRating ? ev.finalRating.toFixed(2) : '—'}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-center">
+                        <StatusBadge status={ev.status} size="sm" />
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right">
+                        <button
+                          onClick={() => onOpenEvaluation(ev.id)}
+                          className="btn btn-ghost btn-sm text-brand-600 dark:text-brand-400"
+                        >
+                          Open
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>

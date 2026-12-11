@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
-import { User, Evaluation, Department } from '../../types';
-import { BarChart3, ArrowRight, Search, GitBranch, Rocket, SlidersHorizontal } from 'lucide-react';
+import { User, Evaluation, Department, EvaluationTemplate } from '../../types';
+import { ArrowRight, Search, Rocket } from 'lucide-react';
 import { StatusBadge } from '../common/StatusBadge';
+import { matchIds, matchNames } from '../../utils/supervisorMatching';
 
 interface PODDashboardProps {
   currentUser: User;
   evaluations: Evaluation[];
   departments: Department[];
+  templates?: EvaluationTemplate[];
+  allUsers?: User[];
   onOpenEvaluation: (evalId: string) => void;
   onOpenReports: () => void;
   onOpenWorkflowMonitoring?: () => void;
@@ -24,9 +27,9 @@ const getGreeting = () => {
 export const PODDashboard: React.FC<PODDashboardProps> = ({
   currentUser,
   evaluations,
+  templates = [],
+  allUsers = [],
   onOpenEvaluation,
-  onOpenReports,
-  onOpenWorkflowMonitoring,
   onOpenDeployment,
   onOpenTemplateBuilder,
 }) => {
@@ -34,21 +37,54 @@ export const PODDashboard: React.FC<PODDashboardProps> = ({
   const [deptFilter, setDeptFilter] = useState('all');
   const [stageFilter, setStageFilter] = useState('all');
 
-  const pendingPODReviews = evaluations.filter(
-    (e) =>
+  // Exclude superseded/replaced evaluations so all counts stay accurate
+  const activeEvaluations = evaluations.filter((e) => e.status !== 'superseded');
+
+  // Evaluations awaiting POD final review OR assigned to currentUser as Immediate Supervisor
+  const pendingReviews = activeEvaluations.filter((e) => {
+    if (
       e.status === 'pending_pod' ||
       e.status === 'supervisor_completed' ||
-      e.status === 'president_completed' ||
-      e.status === 'department_head_submitted'
+      e.status === 'president_completed'
+    ) {
+      return true;
+    }
+    if (
+      (e.status === 'pending_supervisor' || e.status === 'pending_dept_head' || e.status === 'employee_submitted') &&
+      e.employeeId !== currentUser.id
+    ) {
+      const emp = allUsers.find(
+        (u) =>
+          matchIds(u.id, e.employeeId) ||
+          matchIds(u.employeeNumber, e.employeeId) ||
+          (e.employeeEmail && u.email?.toLowerCase() === e.employeeEmail.toLowerCase())
+      );
+      if (
+        emp &&
+        (matchIds(emp.immediateSuperiorId, currentUser.id) ||
+          matchIds(emp.immediateSuperiorId, currentUser.employeeNumber) ||
+          matchNames(emp.immediateSuperiorName, currentUser.name))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  // Exact same formula as Sidebar pendingTemplateCount so numbers always match 100%
+  const pendingTemplates = templates.filter(
+    (t) =>
+      t.status === 'submitted_to_pod' ||
+      t.status === 'resubmitted_to_pod' ||
+      t.status === 'is_approved' ||
+      t.status === 'pod_review'
   );
-  const pendingExecCount = evaluations.filter(
-    (e) => e.status === 'pending_president' || e.status === 'department_head_submitted'
-  ).length;
-  const archivedEvaluations = evaluations.filter(
+
+  const archivedEvaluations = activeEvaluations.filter(
     (e) => e.status === 'archived' || e.status === 'pod_validated'
   );
 
-  const filtered = evaluations.filter((e) => {
+  const filtered = activeEvaluations.filter((e) => {
     const query = search.toLowerCase().trim();
     const matchSearch =
       query === '' ||
@@ -63,17 +99,16 @@ export const PODDashboard: React.FC<PODDashboardProps> = ({
       matchStage = e.status === 'draft' || e.status === 'reopened';
     } else if (stageFilter === 'dept_head') {
       matchStage =
+        e.status === 'pending_supervisor' ||
         e.status === 'pending_dept_head' ||
-        e.status === 'employee_submitted' ||
-        e.status === 'pending_supervisor';
+        e.status === 'employee_submitted';
     } else if (stageFilter === 'president') {
       matchStage = e.status === 'pending_president' || e.status === 'department_head_submitted';
     } else if (stageFilter === 'pod') {
       matchStage =
         e.status === 'pending_pod' ||
         e.status === 'supervisor_completed' ||
-        e.status === 'president_completed' ||
-        e.status === 'department_head_submitted';
+        e.status === 'president_completed';
     } else if (stageFilter === 'completed') {
       matchStage = e.status === 'pod_validated' || e.status === 'archived';
     }
@@ -81,7 +116,7 @@ export const PODDashboard: React.FC<PODDashboardProps> = ({
     return matchSearch && matchDept && matchStage;
   });
 
-  const deptNames = [...new Set(evaluations.map((e) => e.departmentName))];
+  const deptNames = [...new Set(activeEvaluations.map((e) => e.departmentName))];
 
   return (
     <div className="flex flex-col gap-4 lg:h-full lg:overflow-hidden">
@@ -95,75 +130,63 @@ export const PODDashboard: React.FC<PODDashboardProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {onOpenDeployment && (
-            <button onClick={onOpenDeployment} className="btn btn-primary btn-sm">
-              <Rocket className="w-3.5 h-3.5" />
-              Deploy
-            </button>
-          )}
-          {onOpenTemplateBuilder && (
-            <button onClick={onOpenTemplateBuilder} className="btn btn-secondary btn-sm">
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              Templates
-            </button>
-          )}
-          {onOpenWorkflowMonitoring && (
-            <button onClick={onOpenWorkflowMonitoring} className="btn btn-secondary btn-sm">
-              <GitBranch className="w-3.5 h-3.5" />
-              Monitor
-            </button>
-          )}
-          <button onClick={onOpenReports} className="btn btn-secondary btn-sm">
-            <BarChart3 className="w-3.5 h-3.5" />
-            Reports
+        {onOpenDeployment && (
+          <button onClick={onOpenDeployment} className="btn btn-primary btn-sm shrink-0">
+            <Rocket className="w-3.5 h-3.5" />
+            Deploy Campaign
           </button>
-        </div>
+        )}
       </div>
 
       {/* Two-Column Layout (Left: Stats + Pending Queue | Right: All Evaluations) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0">
         {/* LEFT PANEL */}
         <div className="lg:col-span-4 flex flex-col gap-4 min-h-0">
-          {/* Compact 2x2 Stats */}
+          {/* Compact 2x2 Stats — matches sidebar & Templates 100% */}
           <div className="shrink-0 grid grid-cols-2 gap-3">
             <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Pending POD</p>
-              <p className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">{pendingPODReviews.length}</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Pending Evals</p>
+              <p className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">{pendingReviews.length}</p>
             </div>
+            <button
+              type="button"
+              onClick={() => onOpenTemplateBuilder?.()}
+              className="text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-[#F28C28]/50 rounded-2xl p-4 shadow-sm transition-colors"
+            >
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Pending Templates</p>
+              <p className="text-2xl font-black text-[#E96B1A] mt-1">{pendingTemplates.length}</p>
+            </button>
             <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
               <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Completed</p>
               <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">{archivedEvaluations.length}</p>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Exec Review</p>
-              <p className="text-2xl font-black text-purple-600 dark:text-purple-400 mt-1">{pendingExecCount}</p>
-            </div>
-            <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Total</p>
-              <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">{evaluations.length}</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Active Evals</p>
+              <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">{activeEvaluations.length}</p>
             </div>
           </div>
 
-          {/* Pending POD Queue */}
+          {/* Pending Review Queue (POD + Direct Reports) */}
           <div className="flex-1 min-h-0 flex flex-col bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
             <div className="shrink-0 flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-100 dark:border-slate-800">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Needs POD Review</h3>
-              <span className="text-xs font-bold text-amber-600 dark:text-amber-400">{pendingPODReviews.length}</span>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Needs Your Review</h3>
+              <span className="text-xs font-bold text-amber-600 dark:text-amber-400">{pendingReviews.length}</span>
             </div>
 
-            {pendingPODReviews.length === 0 ? (
-              <p className="text-xs text-slate-400 text-center py-6">All caught up.</p>
+            {pendingReviews.length === 0 ? (
+              <p className="text-xs text-slate-400 text-center py-6">All evaluations caught up.</p>
             ) : (
               <div className="space-y-2 flex-1 min-h-0 overflow-y-auto pr-1">
-                {pendingPODReviews.map((ev) => (
+                {pendingReviews.map((ev) => (
                   <div
                     key={ev.id}
                     className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50"
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{ev.employeeName}</p>
-                      <p className="text-[11px] text-slate-400 truncate">{ev.departmentName}</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {ev.departmentName} · {ev.status === 'pending_supervisor' ? 'IS Review' : 'POD Review'}
+                      </p>
                     </div>
                     <button
                       onClick={() => onOpenEvaluation(ev.id)}
@@ -178,7 +201,7 @@ export const PODDashboard: React.FC<PODDashboardProps> = ({
           </div>
         </div>
 
-        {/* RIGHT PANEL: All Evaluations */}
+        {/* RIGHT PANEL: All Active Evaluations */}
         <div className="lg:col-span-8 flex flex-col min-h-0 lg:h-full bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm gap-3">
           <div className="shrink-0 flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[180px]">
